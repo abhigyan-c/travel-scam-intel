@@ -5,6 +5,7 @@ from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.admission import OperationalPolicy
+from app.core.provider_budget import ProviderPolicy
 from app.scheduling import SchedulerPolicy
 
 
@@ -60,3 +61,4 @@ class Settings(BaseSettings):
     research_retry_seconds: int = Field(default=300, ge=1, le=86400)
     scheduler: SchedulerPolicy = Field(default_factory=SchedulerPolicy)
     operations: OperationalPolicy = Field(default_factory=OperationalPolicy)
+    provider_limits: ProviderPolicy = Field(default_factory=ProviderPolicy)

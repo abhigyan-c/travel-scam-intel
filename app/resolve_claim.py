@@ -6,10 +6,11 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import Settings
+from app.core.provider_budget import ProviderBudget
 from app.db.hypothesis_resolution import resolve_hypothesis
 from app.db.session import create_database_engine
 from app.embeddings import Embedder
-from app.integrations.sarvam import Sarvam
+from app.integrations.budgeted_sarvam import BudgetedSarvam
 
 
 async def main(args):
@@ -17,6 +18,7 @@ async def main(args):
     embedder = Embedder(args.cache_dir)
     await embedder.preload()
     engine = create_database_engine(settings)
+    budget = ProviderBudget(settings, async_sessionmaker(engine, expire_on_commit=False))
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             async with session.begin():
@@ -24,7 +26,7 @@ async def main(args):
                     session,
                     args.claim_id,
                     embedder=embedder,
-                    client=Sarvam(settings.sarvam_api_key),
+                    client=BudgetedSarvam(settings.sarvam_api_key, budget=budget),
                     max_candidates=args.candidates,
                 )
             print(

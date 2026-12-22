@@ -5,6 +5,7 @@ import ssl
 
 from pydantic import SecretStr, ValidationError
 
+from app.core.provider_budget import ProviderBudgetError
 from app.discovery import SearchResponse, SearchResult, SearchUsage
 
 
@@ -31,14 +32,17 @@ def _search(key: str, query: str):
 
 
 class Serper:
-    def __init__(self, api_key: SecretStr):
+    def __init__(self, api_key: SecretStr, *, budget=None):
         self.api_key = api_key
+        self.budget = budget
 
     async def search(self, query: str) -> SearchResponse:
         key = self.api_key.get_secret_value().strip()
         if not key:
             return SearchResponse(usage=SearchUsage(requests=0, error="missing_api_key"))
         try:
+            if self.budget is not None:
+                await self.budget.reserve("serper")
             status, data = await asyncio.to_thread(_search, key, query)
             if status != 200:
                 error = {401: "authentication", 403: "authentication", 429: "rate_limited"}.get(
@@ -75,6 +79,8 @@ class Serper:
                     reported_credits=credits if type(credits) is int and credits >= 0 else None,
                 ),
             )
+        except ProviderBudgetError as exc:
+            return SearchResponse(usage=SearchUsage(requests=0, error=exc.code))
         except (OSError, http.client.HTTPException):
             return SearchResponse(usage=SearchUsage(error="provider_unavailable"))
         except (ValueError, UnicodeError):

@@ -37,14 +37,14 @@ def validate_image(raw: bytes, declared_type: str) -> ValidatedImage:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(raw)) as image:
+            with Image.open(io.BytesIO(raw), formats=list(TYPES)) as image:
                 fmt = image.format
                 if TYPES.get(fmt) != declared_type:
                     raise MediaError("media_type_mismatch", 415)
                 if image.width * image.height > MAX_PIXELS or getattr(image, "n_frames", 1) != 1:
                     raise MediaError("unsupported_image_dimensions_or_animation")
                 image.verify()
-            with Image.open(io.BytesIO(raw)) as image:
+            with Image.open(io.BytesIO(raw), formats=list(TYPES)) as image:
                 image.load()
                 pixels = ImageOps.exif_transpose(image).convert("RGBA" if fmt == "PNG" else "RGB")
                 normalized = Image.new(pixels.mode, pixels.size)

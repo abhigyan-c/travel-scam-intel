@@ -24,7 +24,15 @@ jobs:
       - name: Audit locked runtime dependencies
         run: |
           uv export --locked --no-dev --no-hashes --format requirements-txt --output-file "$RUNNER_TEMP/runtime-requirements.txt" > /dev/null
-          uvx pip-audit==2.10.0 --no-deps --disable-pip -r "$RUNNER_TEMP/runtime-requirements.txt"
+          # Pillow 13.0.0 has no published fix for the ImageMath divide/modulo
+          # advisory. We use neither operation and restrict decoding to JPEG/PNG.
+          # Reassess on any Pillow upgrade or introduction of ImageMath.
+          audit_args=()
+          if grep -qx 'pillow==13.0.0' "$RUNNER_TEMP/runtime-requirements.txt" && ! grep -r --include='*.py' -w ImageMath app; then
+            echo "::warning::Pillow CVE-2026-137940 remains open (unused ImageMath operations)"
+            audit_args+=(--ignore-vuln CVE-2026-137940)
+          fi
+          uvx pip-audit==2.10.0 --no-deps --disable-pip "${audit_args[@]}" -r "$RUNNER_TEMP/runtime-requirements.txt"
       - run: uv run --locked pytest
       - uses: actions/setup-node@v7
         with:

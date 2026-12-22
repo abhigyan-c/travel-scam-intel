@@ -1,4 +1,4 @@
-FROM golang:1.27.4-trixie AS gosu
+FROM golang:1.27.5-trixie AS gosu
 ADD --checksum=sha256:207a2045e890d3ca3326027c5f585733085960b401a49dbc00e3bb628c054cf8 https://codeload.github.com/tianon/gosu/tar.gz/refs/tags/1.20 /tmp/gosu.tar.gz
 WORKDIR /src
 RUN tar -xzf /tmp/gosu.tar.gz --strip-components=1 \

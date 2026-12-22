@@ -14,6 +14,7 @@ from app.models.hypothesis_resolution import HypothesisResolution
 from app.models.independence_run import IndependenceRun
 from app.models.location import Location, LocationAlias
 from app.models.location_research import LocationResearchState
+from app.models.provider_budget import ProviderBudgetWindow
 from app.models.report_media import ReportAttachment, ReportModerationEvent
 from app.models.report_watch import ReportWatch
 from app.models.research_job import ResearchJob
@@ -30,6 +31,7 @@ from app.models.source import Source
 from app.models.user_report import UserReport
 
 __all__ = [
+    "ProviderBudgetWindow",
     "AdminAction",
     "ResearchRun",
     "ReportWatch",

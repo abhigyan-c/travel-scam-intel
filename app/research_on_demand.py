@@ -8,11 +8,12 @@ from arq.connections import RedisSettings
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import Settings
+from app.core.provider_budget import ProviderBudget
 from app.db.resolution import resolve_location
 from app.db.session import create_database_engine
 from app.embeddings import Embedder
+from app.integrations.budgeted_sarvam import BudgetedSarvam
 from app.integrations.fetch import Fetcher
-from app.integrations.sarvam import Sarvam
 from app.integrations.serper import Serper
 from app.integrations.storage import create_storage_client
 from app.on_demand import get_location_intelligence
@@ -25,6 +26,7 @@ async def main(args):
     redis = await create_pool(RedisSettings.from_dsn(settings.redis_url.get_secret_value()))
     try:
         sessions = async_sessionmaker(engine, expire_on_commit=False)
+        budget = ProviderBudget(settings, sessions)
         async with sessions() as session:
             location = await resolve_location(session, args.location, create_provisional=False)
             if location.location_id is None:
@@ -36,9 +38,9 @@ async def main(args):
                 "storage": storage,
                 "bucket": settings.s3_bucket,
                 "redis": redis,
-                "provider": Serper(settings.serper_api_key),
+                "provider": Serper(settings.serper_api_key, budget=budget),
                 "fetcher": Fetcher(),
-                "llm": Sarvam(settings.sarvam_api_key),
+                "llm": BudgetedSarvam(settings.sarvam_api_key, budget=budget),
                 "embedder": Embedder(settings.embedding_cache_dir),
             },
             location.location_id,

@@ -17,7 +17,7 @@ from app.db.resolution import resolve_claim, resolve_location
 from app.db.session import create_database_engine
 from app.discovery import DISCOVERY_VERSION, DiscoveryResponse, discover, generate_queries
 from app.integrations.fetch import FETCH_ERROR_CODES, Fetcher, FetchError
-from app.integrations.sarvam import MODEL, Completion, Sarvam
+from app.integrations.sarvam import MODEL, Completion
 from app.integrations.serper import Serper
 from app.integrations.storage import create_storage_client
 from app.models.document import DocumentStatus
@@ -600,18 +600,22 @@ async def research_location(
 
 
 async def _main(args):
+    from app.core.provider_budget import ProviderBudget
+    from app.integrations.budgeted_sarvam import BudgetedSarvam
+
     settings = Settings()
     engine = create_database_engine(settings)
     storage = create_storage_client(settings)
+    budget = ProviderBudget(settings, async_sessionmaker(engine, expire_on_commit=False))
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as session:
             async with session.begin():
                 result = await research_location(
                     session,
                     args.location,
-                    provider=Serper(settings.serper_api_key),
+                    provider=Serper(settings.serper_api_key, budget=budget),
                     fetcher=Fetcher(),
-                    llm=Sarvam(settings.sarvam_api_key),
+                    llm=BudgetedSarvam(settings.sarvam_api_key, budget=budget),
                     storage=storage,
                     bucket=settings.s3_bucket,
                     limits=ResearchLimits(

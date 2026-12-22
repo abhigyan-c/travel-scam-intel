@@ -55,6 +55,10 @@ repository writers, production environment permissions and SSH credentials.
 
 ## Daily operational review
 
+See [credential isolation and provider limits](credential-and-usage-controls.md)
+for durable shared paid-call caps, private reservation counters, and the staged
+Bitwarden/R2 rotation procedure. Live credential replacement remains deferred.
+
 1. Check private `/ready`, API/worker health, failed systemd units, free disk and
    recent backup success. Public `/health` confirms liveness only.
 2. Check the Operations dashboard: errors, queued/failed jobs, expired leases,

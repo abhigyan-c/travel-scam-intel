@@ -166,11 +166,23 @@ async def discover(
 
 
 async def _main(location: str, queries: int):
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
     from app.core.config import Settings
+    from app.core.provider_budget import ProviderBudget
+    from app.db.session import create_database_engine
     from app.integrations.serper import Serper
 
-    response = await discover(location, Serper(Settings().serper_api_key), max_queries=queries)
-    print(response.model_dump_json(indent=2))
+    settings = Settings()
+    engine = create_database_engine(settings)
+    try:
+        budget = ProviderBudget(settings, async_sessionmaker(engine, expire_on_commit=False))
+        response = await discover(
+            location, Serper(settings.serper_api_key, budget=budget), max_queries=queries
+        )
+        print(response.model_dump_json(indent=2))
+    finally:
+        await engine.dispose()
 
 
 if __name__ == "__main__":

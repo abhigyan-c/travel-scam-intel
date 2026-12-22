@@ -11,6 +11,7 @@ from app.models import (
     Evidence,
     Hypothesis,
     HypothesisResolution,
+    ProviderBudgetWindow,
     ResearchJob,
     ResearchRun,
     SchedulerCycle,
@@ -59,6 +60,25 @@ async def operations(session, telemetry):
         select(func.count()).select_from(SchedulerCycle)
     )
     budget = await session.get(SchedulerDailyBudget, now.date())
+    provider_reservations = [
+        dict(
+            provider=row.provider,
+            period=row.period,
+            starts_on=row.starts_on.isoformat(),
+            reserved=row.reserved,
+        )
+        for row in (
+            await session.scalars(
+                select(ProviderBudgetWindow)
+                .where(ProviderBudgetWindow.starts_on >= now.date().replace(day=1))
+                .order_by(
+                    ProviderBudgetWindow.provider,
+                    ProviderBudgetWindow.period,
+                    ProviderBudgetWindow.starts_on,
+                )
+            )
+        ).all()
+    ]
     scheduler_reservations = (
         {field: getattr(budget, field) for field in ("jobs", "queries", "fetches", "llm_calls")}
         if budget
@@ -99,6 +119,7 @@ async def operations(session, telemetry):
         persisted_counts=counts,
         created_today_utc=created_today,
         scheduler_reserved_today=scheduler_reservations,
+        provider_reservations=provider_reservations,
         research_sample=dict(
             limit=200,
             rows=len(rows),

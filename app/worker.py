@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.core.config import Settings
 from app.core.logging import configure_logging
+from app.core.provider_budget import ProviderBudget
 from app.core.telemetry import ObservedClient, Telemetry
 from app.db.ingestion import DiscoveryResult, ingest_url
 from app.db.jobs import dispatch_pending
@@ -19,8 +20,8 @@ from app.db.processing import process_document
 from app.db.reports import process_report
 from app.db.session import create_database_engine
 from app.embeddings import Embedder
+from app.integrations.budgeted_sarvam import BudgetedSarvam
 from app.integrations.fetch import Fetcher
-from app.integrations.sarvam import Sarvam
 from app.integrations.serper import Serper
 from app.integrations.storage import create_storage_client
 from app.models.document import DocumentStatus
@@ -41,8 +42,9 @@ async def startup(ctx):
     ctx["storage"] = create_storage_client(settings)
     ctx["bucket"] = settings.s3_bucket
     ctx["fetcher"] = Fetcher()
-    ctx["provider"] = Serper(settings.serper_api_key)
-    ctx["llm"] = Sarvam(settings.sarvam_api_key)
+    budget = ProviderBudget(settings, ctx["sessions"])
+    ctx["provider"] = Serper(settings.serper_api_key, budget=budget)
+    ctx["llm"] = BudgetedSarvam(settings.sarvam_api_key, budget=budget)
     ctx["telemetry"] = Telemetry(lambda: ctx.get("redis"))
     for key, kind in (
         ("provider", "search"),

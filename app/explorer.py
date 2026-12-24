@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-EXPLORER_URI = "ui://travel-scam/explorer-v2.html"
+EXPLORER_URI = "ui://travel-scam/explorer-v3.html"
 REPORTER_URI = "ui://travel-scam/report-form-v1.html"
 EXPLORER_META = {
     "ui": {

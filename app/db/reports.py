@@ -9,12 +9,13 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 
+from app.db.catalogue import resolve_claim, resolve_location
 from app.db.claim_pipeline import apply_and_score_claim, embed_hypothesis
 from app.db.extraction import extract_document
 from app.db.frequency import calculate_recency_and_frequency
 from app.db.ingestion import _store_raw
 from app.db.jobs import create_job
-from app.db.resolution import get_location_path, resolve_claim, resolve_location
+from app.db.resolution import get_location_path
 from app.embeddings import text_hash
 from app.integrations.fetch import FetchedPage
 from app.models import (

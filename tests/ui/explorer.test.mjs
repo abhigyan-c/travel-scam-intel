@@ -151,3 +151,13 @@ test("bridge accepts only parent responses, negotiates capabilities and clears p
   receive({ id: 3, method: "ui/resource-teardown", params: {} });
   assert.equal(closed, true); assert.equal(bridge.pending.size, 0); assert.equal(listeners.size, 0);
 });
+
+test("inline height ignores hidden frames, caps long reports and shrinks on filtering", async () => {
+  const { sizeReporter } = await import("../../app/ui/explorer.mjs");
+  const sent = [];
+  let height;
+  const resize = sizeReporter({post: value => sent.push(value.params.height)},
+    {getBoundingClientRect: () => ({height})});
+  for (height of [0, NaN, 320.2, 2400, 3000, 0, 301]) resize();
+  assert.deepEqual(sent, [321, 560, 301]);
+});

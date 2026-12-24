@@ -135,6 +135,18 @@ export class ReportController {
   close() { this.closed = true; this.epoch++; this.stop(); this.persist(); }
 }
 
+export function sizeReporter(bridge, root) {
+  let previous = 0;
+  return () => {
+    const measured = root.getBoundingClientRect().height;
+    if (!Number.isFinite(measured) || measured <= 0) return;
+    const height = Math.min(560, Math.ceil(measured));
+    if (height === previous) return;
+    previous = height;
+    bridge.post({ method: "ui/notifications/size-changed", params: { height } });
+  };
+}
+
 function mount(win, doc) {
   const $ = id => doc.getElementById(id);
   const element = (tag, text, className) => { const node = doc.createElement(tag); node.textContent = String(text ?? "Unknown"); if (className) node.className = className; return node; };
@@ -245,8 +257,15 @@ function mount(win, doc) {
   controller.hidden = doc.hidden;
   doc.addEventListener("visibilitychange", () => { clearEvidence(); controller.visibility(doc.hidden); });
   win.addEventListener("pagehide", () => { close(); bridge.close(); });
-  observer = new ResizeObserver(() => bridge.post({ method: "ui/notifications/size-changed", params: { height: Math.ceil($("explorer").getBoundingClientRect().height) } }));
-  observer.observe($("explorer"));
-  bridge.connect().catch(() => { $("status").textContent = "This host could not connect the interactive view. The conversation tools remain available."; });
+  const root = $("explorer");
+  const resize = sizeReporter(bridge, root);
+  bridge.connect().then(() => {
+    if (!root.isConnected) return;
+    resize();
+    if (win.ResizeObserver) {
+      observer = new win.ResizeObserver(resize);
+      observer.observe(root);
+    }
+  }).catch(() => { $("status").textContent = "This host could not connect the interactive view. The conversation tools remain available."; });
 }
 if (typeof window !== "undefined" && typeof document !== "undefined") mount(window, document);

@@ -113,7 +113,7 @@ class PublicMCPServer(MCPServer):
 def build_mcp(application):
     server = PublicMCPServer(
         "Travel Scam Intelligence",
-        version="intelligence-v1+research-report-v1+explorer-v1+report-form-v1",
+        version="intelligence-v1+research-report-v1+explorer-v2+report-form-v1",
         instructions=(
             "English travel-scam intelligence with source provenance. Resolve locations before "
             "using their IDs; ask for country/parent context when ambiguous. Never invent scams. "
@@ -321,10 +321,10 @@ def build_mcp(application):
         parent_id: UUID | None = None,
         location_type: LocationType | None = None,
     ) -> dict[str, Any]:
-        """Resolve a real place. Supply user-provided country/parent/type for provisional creation.
+        """Resolve a real place. Use supplied country, parent and type to narrow matches.
 
         Ambiguous/unresolved results require clarification; never guess an ID or country.
-        Country roots require operator review. This does not start research.
+        If review is required, stop and explain the coverage gap. This does not start research.
         """
         if redact_pii(location)[1]:
             raise ToolError("invalid_location")

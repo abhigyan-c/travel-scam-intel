@@ -226,6 +226,13 @@ async def _resolve_name(
             status="unresolved",
             reason="incompatible_parent_type",
         )
+    if session.get_bind().get_execution_options().get("catalogue_only"):
+        return LocationResolution(
+            text=text,
+            normalized_name=normalized,
+            status="unresolved",
+            reason="location_requires_review",
+        )
     creation_path = await get_location_path(session, creation_parent.id)
     code = next((row.country_code for row in creation_path if row.country_code), None)
     identity = await session.scalar(

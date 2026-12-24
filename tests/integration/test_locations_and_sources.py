@@ -224,3 +224,30 @@ async def test_source_provenance_and_unique_underlying_url(session):
         [Source(platform="traveler", source_type=SourceType.USER_REPORT) for _ in range(2)]
     )
     await session.flush()
+
+
+async def test_catalogue_resolution(session):
+    from app.db.resolution import resolve_location
+    from app.db.seed import validate_catalogue
+
+    connection = await session.connection()
+    await connection.execution_options(catalogue_only=True)
+    await connection.run_sync(validate_catalogue)
+    for name in ("Lisbon", "Lisboa", "Lisbon, Portugal"):
+        result = await resolve_location(session, name, country_code="PT", location_type="city")
+        assert result.status == "resolved"
+        assert [node.name for node in result.hierarchy] == ["Portugal", "Lisbon"]
+    for name in ("Lisbon", "Unknown city", "Unknown city, Thailand"):
+        result = await resolve_location(session, name, country_code="TH", location_type="city")
+        assert result.status == "unresolved"
+        assert not result.created
+    result = await resolve_location(session, "Phuket", country_code="TH")
+    assert result.status == "resolved"
+    place = await session.get(Location, result.location_id)
+    place.is_provisional = True
+    await session.flush()
+    with pytest.raises(ValueError, match="Unapproved"):
+        await connection.run_sync(validate_catalogue)
+    await connection.run_sync(seed_locations)
+    await session.refresh(place)
+    assert not place.is_provisional

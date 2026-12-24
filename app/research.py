@@ -9,11 +9,11 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.acquisition import AcquisitionPolicy, CandidateFetcher
 from app.core.config import Settings
+from app.db.catalogue import resolve_claim, resolve_location
 from app.db.documents import get_document
 from app.db.extraction import extract_document
 from app.db.ingestion import ingest_url
 from app.db.processing import process_document
-from app.db.resolution import resolve_claim, resolve_location
 from app.db.session import create_database_engine
 from app.discovery import DISCOVERY_VERSION, DiscoveryResponse, discover, generate_queries
 from app.integrations.fetch import FETCH_ERROR_CODES, Fetcher, FetchError

@@ -103,6 +103,14 @@ def validate_catalogue(connection: Connection) -> None:
             raise ValueError(f"Invalid hierarchy depth {row.id}")
 
 
+def enforce_catalogue(connection: Connection) -> None:
+    validate_catalogue(connection)
+    connection.exec_driver_sql(
+        "ALTER TABLE locations DROP CONSTRAINT IF EXISTS ck_reviewed_locations, "
+        "ADD CONSTRAINT ck_reviewed_locations CHECK (is_provisional IS FALSE)"
+    )
+
+
 if __name__ == "__main__":
     settings = Settings()
     engine = create_engine(
@@ -112,6 +120,6 @@ if __name__ == "__main__":
         with engine.begin() as connection:
             seed_locations(connection)
             if settings.environment == "production":
-                validate_catalogue(connection)
+                enforce_catalogue(connection)
     finally:
         engine.dispose()

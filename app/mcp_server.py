@@ -20,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.admission import AdmissionError
 from app.core.logging import request_id
 from app.core.telemetry import TOOLS
-from app.db.resolution import resolve_location
+from app.db.catalogue import resolve_location
 from app.explorer import EXPLORER_META, EXPLORER_URI, REPORTER_URI, explorer_html, reporter_html
 from app.models.location import LocationType
 from app.models.user_report import ReportProvenance

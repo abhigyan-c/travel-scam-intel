@@ -227,8 +227,8 @@ async def test_source_provenance_and_unique_underlying_url(session):
 
 
 async def test_catalogue_resolution(session):
-    from app.db.resolution import resolve_location
-    from app.db.seed import validate_catalogue
+    from app.db.catalogue import resolve_location
+    from app.db.seed import enforce_catalogue, validate_catalogue
 
     connection = await session.connection()
     await connection.execution_options(catalogue_only=True)
@@ -251,3 +251,9 @@ async def test_catalogue_resolution(session):
     await connection.run_sync(seed_locations)
     await session.refresh(place)
     assert not place.is_provisional
+    await connection.run_sync(enforce_catalogue)
+    await connection.run_sync(enforce_catalogue)
+    with pytest.raises(IntegrityError):
+        async with session.begin_nested():
+            place.is_provisional = True
+            await session.flush()

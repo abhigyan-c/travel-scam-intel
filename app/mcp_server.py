@@ -113,7 +113,7 @@ class PublicMCPServer(MCPServer):
 def build_mcp(application):
     server = PublicMCPServer(
         "Travel Scam Intelligence",
-        version="intelligence-v1+research-report-v1+explorer-v2+report-form-v1",
+        version="intelligence-v1+research-report-v1+explorer-v3+report-form-v1",
         instructions=(
             "English travel-scam intelligence with source provenance. Resolve locations before "
             "using their IDs; ask for country/parent context when ambiguous. Never invent scams. "

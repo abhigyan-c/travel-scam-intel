@@ -161,3 +161,28 @@ test("inline height ignores hidden frames, caps long reports and shrinks on filt
   for (height of [0, NaN, 320.2, 2400, 3000, 0, 301]) resize();
   assert.deepEqual(sent, [321, 560, 301]);
 });
+
+test("initial report waits for handshake and consumes only one delivery", async () => {
+  const { initialReport } = await import("../../app/ui/explorer.mjs");
+  for (const order of ["early", "late", "snapshot", "globals", "closed"]) {
+    const listeners = new Map(), calls = [], bridge = {};
+    const win = {
+      addEventListener: (key, fn) => listeners.set(key, fn),
+      removeEventListener: key => listeners.delete(key),
+    };
+    const initial = initialReport(win, bridge, value => calls.push(value.run_id));
+    const send = () => bridge.onresult({structuredContent: report()});
+    bridge.onresult({structuredContent: {}});
+    if (order === "early" || order === "closed") send();
+    if (order === "closed") initial.close();
+    if (order === "snapshot") win.openai = {toolOutput: report()};
+    assert.deepEqual(calls, []);
+    initial.ready();
+    if (order === "globals") listeners.get("openai:set_globals")({detail:{globals:{toolOutput:report()}}});
+    if (order === "late") send();
+    assert.deepEqual(calls, order === "closed" ? [] : [run]);
+    send();
+    assert.equal(calls.length, order === "closed" ? 0 : 1);
+    assert.equal(listeners.size, 0);
+  }
+});

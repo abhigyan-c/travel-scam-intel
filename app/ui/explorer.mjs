@@ -147,6 +147,35 @@ export function sizeReporter(bridge, root) {
   };
 }
 
+// A host can deliver the initial result before the initialize response.
+export function initialReport(win, bridge, start) {
+  let pending, connected = false, closed = false;
+  const detach = () => win.removeEventListener("openai:set_globals", globals);
+  function receive(value) {
+    if (closed || !publicReport(value)) return;
+    if (!connected) { pending = value; return; }
+    close();
+    start(value);
+  }
+  function globals(event) { receive(event.detail?.globals?.toolOutput); }
+  function close() {
+    closed = true;
+    pending = undefined;
+    detach();
+    bridge.onresult = () => {};
+  }
+  bridge.onresult = result => receive(result?.structuredContent);
+  win.addEventListener("openai:set_globals", globals);
+  return {
+    ready() {
+      if (closed) return;
+      connected = true;
+      receive(pending ?? win.openai?.toolOutput);
+    },
+    close,
+  };
+}
+
 function mount(win, doc) {
   const $ = id => doc.getElementById(id);
   const element = (tag, text, className) => { const node = doc.createElement(tag); node.textContent = String(text ?? "Unknown"); if (className) node.className = className; return node; };
@@ -245,14 +274,17 @@ function mount(win, doc) {
   $("previous").addEventListener("click", () => controller.page(controller.offset - PAGE_SIZE)); $("next").addEventListener("click", () => controller.page(controller.offset + PAGE_SIZE));
   $("evidence-previous").addEventListener("click", () => showEvidence(evidenceId, evidenceOffset - 5)); $("evidence-next").addEventListener("click", () => showEvidence(evidenceId, evidenceOffset + 5));
   $("close-evidence").addEventListener("click", clearEvidence);
-  bridge.onresult = result => { if (publicReport(result?.structuredContent)) controller.start(result.structuredContent); };
+  const initial = initialReport(win, bridge, report => {
+    $("explorer").removeAttribute("aria-busy");
+    controller.start(report);
+  });
   bridge.oncontext = context => {
     if (context.toolInfo?.id !== undefined) invocation = String(context.toolInfo.id);
     if (context.theme) doc.documentElement.style.colorScheme = context.theme;
     for (const [key, value] of Object.entries(context.styles?.variables || {})) if (key.startsWith("--") && typeof value === "string") doc.documentElement.style.setProperty(key, value);
     for (const side of ["top", "bottom", "left", "right"]) { const inset = context.safeAreaInsets?.[side]; if (Number.isFinite(inset)) doc.documentElement.style.setProperty(`--safe-${side}`, `${Math.max(0, Math.min(200, inset))}px`); }
   };
-  const close = () => { controller.close(); clearEvidence(); observer?.disconnect(); };
+  const close = () => { initial.close(); controller.close(); clearEvidence(); observer?.disconnect(); };
   bridge.onclose = close;
   controller.hidden = doc.hidden;
   doc.addEventListener("visibilitychange", () => { clearEvidence(); controller.visibility(doc.hidden); });
@@ -260,12 +292,14 @@ function mount(win, doc) {
   const root = $("explorer");
   const resize = sizeReporter(bridge, root);
   bridge.connect().then(() => {
-    if (!root.isConnected) return;
+    if (!root.isConnected || controller.closed) return;
+    $("status").textContent = "Waiting for the research report…";
+    initial.ready();
     resize();
     if (win.ResizeObserver) {
       observer = new win.ResizeObserver(resize);
       observer.observe(root);
     }
-  }).catch(() => { $("status").textContent = "This host could not connect the interactive view. The conversation tools remain available."; });
+  }).catch(() => { initial.close(); $("status").textContent = "This host could not connect the interactive view. The conversation tools remain available."; });
 }
 if (typeof window !== "undefined" && typeof document !== "undefined") mount(window, document);

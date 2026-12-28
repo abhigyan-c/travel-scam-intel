@@ -34,8 +34,11 @@ Try this single prompt:
 
 Give the city and country, and distinguish a city from a specific attraction.
 The service resolves the location before using its ID. If several places match,
-provide the requested country or parent location. A provisional location means
-the place record is newly created; it does not establish that scams occur there.
+specify the country and place type, for example Tripoli, Lebanon (city).
+For island or regional destinations such as Bali or Goa, specify “area”.
+The catalogue covers selected destinations worldwide. If a place is unavailable,
+you can request a broader location separately. Country findings may have limited
+relevance to a specific city. A location entry alone says nothing about scam activity.
 
 The report flow can start background research and follow the same run with bounded
 waits. ChatGPT may finish with available partial results when a deadline, provider

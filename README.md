@@ -74,8 +74,10 @@ keys; live research needs Serper and Sarvam credentials and the preloaded embedd
 
 ## Locations and sources
 
-Startup seeds Thailand, Bangkok, Grand Palace, Wat Pho, Fiji, Nadi and Suva, plus the `BKK`
-alias for Bangkok. Repeat seeding with `uv run --locked python -m app.db.seed`; it is idempotent.
+Startup loads a worldwide catalogue of selected countries, cities, areas and landmarks.
+Use a country code and location type to disambiguate shared names such as Tripoli.
+Seeding runs offline and preserves existing IDs. To repeat it, run
+`uv run --locked python -m app.db.seed`. Adding a destination does not start research.
 
 - `GET /v1/locations?q=palace`: search canonical names and aliases; supports `country_code`,
   direct `parent_id`, `limit` (1–100) and `offset`.

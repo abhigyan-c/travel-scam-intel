@@ -257,3 +257,89 @@ async def test_catalogue_resolution(session):
         async with session.begin_nested():
             place.is_provisional = True
             await session.flush()
+
+
+async def test_world_catalogue_lookup_and_reseed(session):
+    from app.db.catalogue import resolve_location
+
+    connection = await session.connection()
+    await connection.execution_options(catalogue_only=True)
+    before = set((await session.execute(select(Location.id, Location.parent_id))).all())
+    alias_ids = set(await session.scalars(select(LocationAlias.id)))
+    await connection.run_sync(seed_locations)
+    assert before == set((await session.execute(select(Location.id, Location.parent_id))).all())
+    assert alias_ids == set(await session.scalars(select(LocationAlias.id)))
+
+    for query, code, kind, expected in [
+        ("Roma, Italy", "IT", "city", "Rome"),
+        ("Bangalore", "IN", "city", "Bengaluru"),
+        ("Bali", "ID", "area", "Bali"),
+        ("Goa", "IN", "area", "Goa"),
+        ("Singapore", "SG", "country", "Singapore"),
+        ("Singapore", "SG", "city", "Singapore"),
+        ("NYC, USA", "US", "city", "New York City"),
+        ("San José", "CR", "city", "San Jose"),
+        ("San José", "US", "city", "San Jose"),
+        ("Tripoli", "LY", "city", "Tripoli"),
+        ("Tripoli", "LB", "city", "Tripoli"),
+        ("Dubai, UAE", "AE", "city", "Dubai"),
+        ("Nairobi", "KE", "city", "Nairobi"),
+        ("Sydney", "AU", "city", "Sydney"),
+        ("São Paulo", "BR", "city", "Sao Paulo"),
+        ("Tokyo", "JP", "city", "Tokyo"),
+    ]:
+        result = await resolve_location(session, query, country_code=code, location_type=kind)
+        assert result.status == "resolved", query
+        assert not result.created
+        assert result.hierarchy[-1].name == expected
+        assert result.hierarchy[0].country_code == code
+        assert result.hierarchy[0].type == LocationType.COUNTRY
+
+    for query in ["Tripoli", "Congo", "Victoria", "San José"]:
+        result = await resolve_location(session, query)
+        assert result.status == "ambiguous" and result.location_id is None
+    for query in ["Rome", "Unlisted Test City"]:
+        result = await resolve_location(session, query, country_code="JP", location_type="city")
+        assert result.status == "unresolved" and not result.created
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("extra", "Unapproved location"),
+        ("wrong_parent", "Invalid ancestry"),
+        ("alias", "Unapproved alias"),
+        ("missing_alias", "Incomplete location aliases"),
+        ("canonical", "Unapproved location"),
+    ],
+)
+async def test_catalogue_rejects_drift(session, change, message):
+    from app.db.seed import validate_catalogue
+
+    connection = await session.connection()
+    city = await session.scalar(select(Location).where(Location.name == "Bangkok"))
+    if change == "extra":
+        session.add(
+            Location(
+                name="Unlisted",
+                canonical_name="unlisted",
+                country_code="ZZ",
+                type=LocationType.COUNTRY,
+                is_provisional=False,
+            )
+        )
+    elif change == "wrong_parent":
+        city.parent_id = await session.scalar(select(Location.id).where(Location.name == "Fiji"))
+    elif change == "canonical":
+        city.canonical_name = "unlisted"
+    else:
+        alias = await session.scalar(select(LocationAlias).where(LocationAlias.alias == "BKK"))
+        if change == "alias":
+            alias.location_id = await session.scalar(
+                select(Location.id).where(Location.name == "Phuket")
+            )
+        else:
+            await session.delete(alias)
+    await session.flush()
+    with pytest.raises(ValueError, match=message):
+        await connection.run_sync(validate_catalogue)

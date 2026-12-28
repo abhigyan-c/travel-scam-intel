@@ -335,7 +335,9 @@ def build_mcp(application):
     ) -> dict[str, Any]:
         """Resolve a real place. Use supplied country, parent and type to narrow matches.
 
-        Ambiguous/unresolved results require clarification; never guess an ID or country.
+        For a city and a country, send the city name alone with country_code and type city.
+        Use area for regions and islands. If multiple places match, ask for clarification.
+        Never guess an ID or country or silently substitute a broader location.
         If review is required, stop and explain the coverage gap. This does not start research.
         """
         if redact_pii(location)[1]:

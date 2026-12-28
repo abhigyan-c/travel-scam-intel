@@ -9,14 +9,27 @@ from pydantic import BaseModel, Field
 
 from app.acquisition import dedup_key, diversify
 from app.db.ingestion import DiscoveryResult
+from app.research_priority import evidence_priority
 
-DISCOVERY_VERSION = "discovery-v2"
+DISCOVERY_VERSION = "discovery-v3"
 
 
 class SearchResult(DiscoveryResult):
     snippet: str = ""
     position: int = Field(ge=1)
     query: str
+
+
+def search_order(
+    location: str, result: SearchResult, query_index: int
+) -> tuple[int, int, int, int, str]:
+    return (
+        (result.position - 1) // 5,
+        evidence_priority(location, (result.title or "")[:500]),
+        result.position,
+        query_index,
+        result.url,
+    )
 
 
 class SearchUsage(BaseModel):
@@ -148,7 +161,7 @@ async def discover(
     ranked = [
         result
         for _, result in sorted(
-            found.values(), key=lambda row: (row[1].position, row[0], row[1].url)
+            found.values(), key=lambda row: search_order(location, row[1], row[0])
         )
     ]
     results = diversify(ranked)[:max_results]

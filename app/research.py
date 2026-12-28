@@ -236,10 +236,10 @@ async def research_location(
             for candidate in discovery.results:
                 yield candidate
             return
-        for candidate in progress.pending():
+        for candidate in progress.pending(location):
             yield candidate
         # Resume existing work before buying any additional discovery.
-        if progress.pending() or asyncio.get_running_loop().time() >= deadline:
+        if progress.pending(location) or asyncio.get_running_loop().time() >= deadline:
             return
         plan = progress.pending_queries()
         if plan and progress.remaining("llm_calls") > 0:
@@ -262,7 +262,7 @@ async def research_location(
             limited |= discovery.truncated
             if discovery.status in {"partial", "failed"}:
                 errors.append({"stage": "discovery", "code": discovery.status})
-            for candidate in progress.pending():
+            for candidate in progress.pending(location):
                 yield candidate
 
     examined = 0

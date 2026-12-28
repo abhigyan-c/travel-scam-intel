@@ -8,7 +8,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.acquisition import AcquisitionPolicy, dedup_key, diversify
-from app.discovery import SearchResponse, SearchResult, SearchUsage, usable_url
+from app.discovery import SearchResponse, SearchResult, SearchUsage, search_order, usable_url
 from app.integrations.fetch import FetchError
 
 
@@ -154,7 +154,7 @@ class Progress:
             elif key not in self.cursor.candidates:
                 self.cursor.truncated = True
 
-    def pending(self):
+    def pending(self, location=""):
         items = [
             item
             for item in self.cursor.candidates.values()
@@ -165,10 +165,10 @@ class Progress:
             return diversify(
                 sorted(
                     (SearchResult.model_validate(item["source"]) for item in values),
-                    key=lambda r: (
-                        r.position,
+                    key=lambda r: search_order(
+                        location,
+                        r,
                         self.cursor.plan.index(r.query) if r.query in self.cursor.plan else 6,
-                        r.url,
                     ),
                 )
             )

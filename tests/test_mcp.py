@@ -62,6 +62,7 @@ async def test_tool_discovery_and_accurate_annotations(application):
         "match_possible_scam",
         "get_recent_patterns",
         "submit_scam_report",
+        "render_scam_explorer",
         "request_scam_report",
         "get_scam_report",
         "wait_for_scam_report",

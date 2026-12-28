@@ -79,6 +79,11 @@ async def test_app_watch_is_separate_and_cannot_restart_research(environment):
     application.state.research_reports = service
     queue_calls = ctx["redis"].enqueue_job.await_count
     async with Client(application.state.mcp_server, mode="legacy") as client:
+        for extra in ({}, {"watch_id": result["watch"]["id"]}, {"watch_id": str(uuid4())}):
+            early = await client.call_tool(
+                "render_scam_explorer", {"run_id": result["run_id"], **extra}
+            )
+            assert early.is_error
         response = await client.call_tool("watch_scam_report", {"run_id": result["run_id"]})
         missing = await client.call_tool("watch_scam_report", {"run_id": str(uuid4())})
     assert not response.is_error
@@ -104,12 +109,14 @@ async def test_watch_expiry_limit_capacity_and_resume_never_restart_root(environ
     assert (await service.wait(run, watch, result["revision"], wait_seconds=0))[
         "wait_status"
     ] == "limit_reached"
+    assert (await service.explorer(run, watch_id=watch)).wait_status == "limit_reached"
     async with ctx["sessions"]() as session, session.begin():
         row = await session.get(ReportWatch, watch)
         row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     assert (await service.wait(run, watch, result["revision"], wait_seconds=0))[
         "wait_status"
     ] == "expired"
+    assert (await service.explorer(run, watch_id=watch)).wait_status == "expired"
     queues = ctx["redis"].enqueue_job.await_count
     resumed = await service.request(ctx, location, follow_run_id=run)
     assert resumed["run_id"] == str(run) and resumed["watch"]["id"] != str(watch)
@@ -119,6 +126,9 @@ async def test_watch_expiry_limit_capacity_and_resume_never_restart_root(environ
         await service.wait(run, UUID(resumed["watch"]["id"]), result["revision"], wait_seconds=0)
     )["wait_status"] == "capacity"
     assert service.active_waits == 8
+    service.active_waits = 0
+    paused = await service.explorer(run, watch_id=UUID(resumed["watch"]["id"]))
+    assert paused.wait_status == "capacity" and not paused.latest_run.terminal
 
 
 async def test_partial_fresh_and_expired_are_independent_and_holds_reapply(environment):
@@ -467,6 +477,13 @@ async def test_automatic_local_mcp_loop_delivers_report_and_evidence_without_new
                 "get_scam_evidence", {"pattern_id": data["items"][0]["id"]}
             )
             assert not evidence.is_error and evidence.structured_content["total"] == 1
+            rendered = await client.call_tool("render_scam_explorer", {"run_id": data["run_id"]})
+            assert not rendered.is_error
+            view = rendered.structured_content
+            assert view["run_id"] == data["run_id"] and view["watch"] is None
+            assert (
+                view["latest_run"]["terminal"] and view["items"][0]["id"] == data["items"][0]["id"]
+            )
             assert ctx["llm"].complete.await_count == 2
         finally:
             await task

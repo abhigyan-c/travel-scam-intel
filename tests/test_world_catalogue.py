@@ -8,7 +8,7 @@ def test_world_catalogue_coverage():
     roots = {code for _, _, code, kind in SEED_LOCATIONS if kind == LocationType.COUNTRY}
     rows = read_destinations(DESTINATIONS, roots)
     countries = roots | {code for code, kind, *_ in rows if kind == LocationType.COUNTRY}
-    assert len(countries) == 195
+    assert len(countries) == 197
     assert countries == {code for code, kind, *_ in rows if kind != LocationType.COUNTRY}
     assert sum(kind == LocationType.CITY for _, kind, *_ in rows) >= 700
     assert len({name for _, kind, name, _ in rows if kind == LocationType.COUNTRY}) == len(

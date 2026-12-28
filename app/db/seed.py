@@ -28,6 +28,7 @@ SEED_LOCATIONS = (
 )
 
 
+SEED_ALIASES = (("BKK", "Bangkok"), ("Lisboa", "Lisbon"))
 DESTINATIONS = Path(__file__).with_name("destinations.csv")
 
 
@@ -171,7 +172,7 @@ def seed_locations(connection: Connection) -> None:
         if location_type == LocationType.COUNTRY:
             roots[country_code] = ids[name]
     seed_destinations(connection, roots)
-    for alias, target in (("BKK", "Bangkok"), ("Lisboa", "Lisbon")):
+    for alias, target in SEED_ALIASES:
         connection.execute(
             insert(LocationAlias)
             .values(
@@ -184,36 +185,62 @@ def seed_locations(connection: Connection) -> None:
         )
 
 
-def validate_catalogue(connection: Connection) -> None:
-    rows = {
-        row.id: row
-        for row in connection.execute(
-            select(
-                Location.id,
-                Location.type,
-                Location.country_code,
-                Location.parent_id,
-                Location.is_provisional,
-            )
-        )
+def _expected_catalogue():
+    roots = {code: name for name, _, code, kind in SEED_LOCATIONS if kind == LocationType.COUNTRY}
+    legacy = {name: (code, kind, name) for name, _, code, kind in SEED_LOCATIONS}
+    parents = {
+        legacy[name]: legacy[parent] if parent else None for name, parent, _, _ in SEED_LOCATIONS
     }
-    roots = set()
-    for row in rows.values():
-        if row.is_provisional or not row.country_code:
+    aliases = {(legacy[target], alias) for alias, target in SEED_ALIASES}
+    records = read_destinations(DESTINATIONS, roots)
+    roots.update({code: name for code, kind, name, _ in records if kind == LocationType.COUNTRY})
+    for code, kind, name, alternatives in records:
+        key = (code, kind, name)
+        if key in parents:
+            raise ValueError("Duplicate catalogue entry")
+        parents[key] = (
+            None if kind == LocationType.COUNTRY else (code, LocationType.COUNTRY, roots[code])
+        )
+        aliases.update((key, alias) for alias in alternatives)
+    return parents, aliases
+
+
+def validate_catalogue(connection: Connection) -> None:
+    parents, aliases = _expected_catalogue()
+    rows = connection.execute(
+        select(
+            Location.id,
+            Location.type,
+            Location.name,
+            Location.canonical_name,
+            Location.country_code,
+            Location.parent_id,
+            Location.is_provisional,
+        )
+    ).all()
+    keys = {row.id: (row.country_code, row.type, row.name) for row in rows}
+    for row in rows:
+        key = keys[row.id]
+        if (
+            row.is_provisional
+            or key not in parents
+            or row.canonical_name != normalize_name(row.name)
+        ):
             raise ValueError(f"Unapproved location {row.id}")
-        if row.type == LocationType.COUNTRY:
-            if row.parent_id or row.country_code in roots:
-                raise ValueError(f"Invalid country {row.id}")
-            roots.add(row.country_code)
-        current = row
-        for _ in range(32):
-            if current.type == LocationType.COUNTRY:
-                break
-            current = rows.get(current.parent_id)
-            if current is None or current.country_code != row.country_code:
-                raise ValueError(f"Invalid ancestry {row.id}")
-        else:
-            raise ValueError(f"Invalid hierarchy depth {row.id}")
+        parent = keys[row.parent_id] if row.parent_id is not None else None
+        if parent != parents.pop(key):
+            raise ValueError(f"Invalid ancestry {row.id}")
+    if parents:
+        raise ValueError("Incomplete location catalogue")
+    for row in connection.execute(
+        select(LocationAlias.location_id, LocationAlias.alias, LocationAlias.normalized_alias)
+    ):
+        key = (keys[row.location_id], row.alias)
+        if key not in aliases or row.normalized_alias != normalize_name(row.alias):
+            raise ValueError(f"Unapproved alias on {row.location_id}")
+        aliases.remove(key)
+    if aliases:
+        raise ValueError("Incomplete location aliases")
 
 
 def enforce_catalogue(connection: Connection) -> None:

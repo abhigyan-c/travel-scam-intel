@@ -301,3 +301,45 @@ async def test_world_catalogue_lookup_and_reseed(session):
     for query in ["Rome", "Unlisted Test City"]:
         result = await resolve_location(session, query, country_code="JP", location_type="city")
         assert result.status == "unresolved" and not result.created
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("extra", "Unapproved location"),
+        ("wrong_parent", "Invalid ancestry"),
+        ("alias", "Unapproved alias"),
+        ("missing_alias", "Incomplete location aliases"),
+        ("canonical", "Unapproved location"),
+    ],
+)
+async def test_catalogue_rejects_drift(session, change, message):
+    from app.db.seed import validate_catalogue
+
+    connection = await session.connection()
+    city = await session.scalar(select(Location).where(Location.name == "Bangkok"))
+    if change == "extra":
+        session.add(
+            Location(
+                name="Unlisted",
+                canonical_name="unlisted",
+                country_code="ZZ",
+                type=LocationType.COUNTRY,
+                is_provisional=False,
+            )
+        )
+    elif change == "wrong_parent":
+        city.parent_id = await session.scalar(select(Location.id).where(Location.name == "Fiji"))
+    elif change == "canonical":
+        city.canonical_name = "unlisted"
+    else:
+        alias = await session.scalar(select(LocationAlias).where(LocationAlias.alias == "BKK"))
+        if change == "alias":
+            alias.location_id = await session.scalar(
+                select(Location.id).where(Location.name == "Phuket")
+            )
+        else:
+            await session.delete(alias)
+    await session.flush()
+    with pytest.raises(ValueError, match=message):
+        await connection.run_sync(validate_catalogue)

@@ -166,3 +166,39 @@ def test_wire_contract_keeps_key_in_header_and_requests_english(monkeypatch):
     assert method == "POST" and path == "/search"
     assert kwargs["headers"]["X-API-KEY"] == "secret"
     assert json.loads(kwargs["body"]) == {"q": "Fiji tourist scams", "hl": "en", "num": 10}
+
+
+async def test_local_mechanisms_rank_first_in_direct_and_resumed_discovery():
+    from app.research_progress import Cursor, Progress, candidate_key
+
+    location = "Lisbon, Portugal"
+    query = generate_queries(location)[0]
+    titles = [
+        "Lisbon travel tips",
+        "Lisbon scams",
+        "Taxi scams in Lisbonville",
+        "Lisbon taxi overcharging",
+        None,
+        "Lisbon rental scams",
+    ]
+    results = [
+        SearchResult(url=f"https://host{i}.org/report", title=title, position=i, query=query)
+        for i, title in enumerate(titles, 1)
+    ]
+    provider = AsyncMock()
+    provider.search.return_value = SearchResponse(results=results, usage=SearchUsage())
+    direct = await discover(location, provider, max_queries=1, max_results=1)
+    assert direct.results == [results[3]]
+    provider.search.assert_awaited_once()
+
+    cursor = Cursor(
+        caps={"queries": 1, "documents": 2, "fetches": 3, "llm_calls": 4},
+        seconds_cap=60,
+        plan=[query],
+    )
+    progress = Progress(cursor, AsyncMock())
+    progress.add(results)
+    assert [r.position for r in progress.pending(location)] == [4, 2, 1, 3, 5, 6]
+    cursor.candidates[candidate_key(results[0].url)]["document_id"] = "saved"
+    assert progress.pending(location)[0].position == 1
+    assert not cursor.used

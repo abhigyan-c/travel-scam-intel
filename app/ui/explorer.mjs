@@ -66,6 +66,10 @@ export class ReportController {
     this.report = report; this.watch = saved.watch || null; this.offset = saved.offset || 0;
     this.filters = saved.filters || this.filters; this.paused = !!saved.paused;
     this.deadline = saved.deadline || this.now() + 600000; this.calls = saved.calls || 0;
+    if (!report.latest_run.terminal && ["expired", "limit_reached", "capacity"].includes(report.wait_status)) {
+      this.paused = true;
+      this.watch = null;
+    }
     this.done = !!saved.done; this.paint();
     await this.read(); // Never trust persisted public content or the host's cached initial result.
   }

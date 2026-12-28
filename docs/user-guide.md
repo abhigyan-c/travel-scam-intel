@@ -97,15 +97,17 @@ single status label as the validity of the entire report.
 
 ## Exploring and comparing
 
-When ChatGPT opens the interactive explorer, use **Findings and precautions**,
-Confidence and Scope filters to narrow the view. Open a finding to inspect its
-evidence and location. Filtering changes what you see; it does not change the
-underlying confidence. Pause/Resume controls govern the view's own updates.
+ChatGPT follows research in the conversation. The interactive explorer opens
+after research finishes or the waiting limit is reached. You can ask for a
+sourced report in one message.
 
-ChatGPT's generated cards and narrative are separate from this app view. If a
-card stays queued, check the actual app rather than assuming the server is still
-running. Automatic terminal updates of the explorer remain a release acceptance
-item; do not rely on that behavior until verified in your host.
+Use **Findings and precautions**, Confidence and Scope filters to narrow the
+view. Open a finding to inspect its evidence and actual location. Filtering
+changes what you see without changing the underlying confidence.
+
+If the explorer opens paused, research may still be running. Choose **Resume
+updates** to follow the same run. If the explorer is unavailable, use the
+sourced summary and check its coverage and limitations.
 
 To compare a situation:
 

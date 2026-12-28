@@ -18,6 +18,7 @@ HTTP_GROUPS = {
 }
 TOOLS = {
     "open_scam_report_form",
+    "render_scam_explorer",
     "request_scam_report",
     "watch_scam_report",
     "get_scam_report",

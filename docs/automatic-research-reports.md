@@ -67,7 +67,8 @@ Proposed public tool names are provisional until the PR 32 contract review:
 | Operation | Responsibility |
 | --- | --- |
 | `request_scam_report(location_id)` | Return fresh public intelligence, or start/join one bounded root and return its public run ID and initial report/progress. Idempotent concurrent callers share work. |
-| `wait_for_scam_report(run_id, after_revision, wait_seconds)` | Wait briefly for a public revision or terminal root state; return progress/report references and the next allowed check time. Never queue work or invoke a provider. |
+| `wait_for_scam_report(run_id, watch_id, after_revision, wait_seconds)` | Wait briefly for a public revision or terminal root state; return progress/report references and the next allowed check time. Never queue work or invoke a provider. |
+| `render_scam_explorer(run_id, watch_id?)` | Open the explorer once after evidence retrieval. Include the matching watch ID for a paused snapshot when waiting ends before the run finishes. |
 | `get_scam_report(run_id)` | Read the bounded report with evidence references and actual location scopes. Retry/reconnect-safe; never restarts research. |
 
 Keep existing immediate read/status tools compatible for callers that do not want

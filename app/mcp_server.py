@@ -113,7 +113,7 @@ class PublicMCPServer(MCPServer):
 def build_mcp(application):
     server = PublicMCPServer(
         "Travel Scam Intelligence",
-        version="intelligence-v1+research-report-v1+explorer-v3+report-form-v1",
+        version="intelligence-v1+research-report-v1+explorer-v4+report-form-v1",
         instructions=(
             "English travel-scam intelligence with source provenance. Resolve locations before "
             "using their IDs; ask for country/parent context when ambiguous. Never invent scams. "
@@ -123,10 +123,12 @@ def build_mcp(application):
             "Honor next-check timing, watch expiry and at most 60 waits; never start another root "
             "from a poll or wait for moderation. On expiry/capacity errors show available results "
             "and the remaining gap. Fetch evidence and deliver one consolidated sourced report. "
-            "The initial request attaches one explorer view. Do not repeat the request merely "
-            "to refresh it; use get/wait with the same run. The view follows independently, "
-            "but cannot promise to wake the assistant after its turn ends. Keep the bounded "
-            "model wait/report flow for automatic narration during the active turn. "
+            "Keep progress in the conversation. Never repeat a request to open a view. "
+            "After gathering evidence, call render_scam_explorer once as the final tool "
+            "before the narrative. Use the same run_id when terminal, including partial, "
+            "failed or empty. If waiting stopped at expiry, zero waits or capacity, include "
+            "the original watch_id for a paused snapshot. Never wait for the user to reprompt. "
+            "If rendering fails, still deliver the sourced report and limitations. "
             "Use research-report-v1 progress, coverage and freshness separately; legacy stale "
             "does not establish evidence expiry. Existing immediate reads remain available. "
             "Present low-confidence candidates with their disclaimer, source provenance "
@@ -197,10 +199,7 @@ def build_mcp(application):
                 )
         return ReportForm(form_id=uuid4(), location=location)
 
-    @server.tool(
-        annotations=RESEARCH,
-        meta={"ui": {"resourceUri": EXPLORER_URI, "visibility": ["model", "app"]}},
-    )
+    @server.tool(annotations=RESEARCH)
     async def request_scam_report(
         location_id: UUID,
         follow_run_id: UUID | None = None,
@@ -208,8 +207,8 @@ def build_mcp(application):
     ) -> ResearchReport:
         """Start/join bounded research for a resolved location and begin automatic report watching.
 
-        Automatically use wait_for_scam_report until terminal or watch expiry; do not ask the
-        traveler to re-prompt. A terminal partial delivers available findings and gaps, not
+        Use wait_for_scam_report until terminal or a watch limit, then render_scam_explorer.
+        Do not ask the traveler to re-prompt. Partial results show findings and gaps, never
         nothing_found. follow_run_id resumes watching that exact run without queuing research.
         Multiple callers share research; each watch is bounded to 60 waits and its deadline.
         """
@@ -268,6 +267,19 @@ def build_mcp(application):
             await reports().get(run_id, limit=limit, offset=offset)
         )
 
+    @server.tool(annotations=READ, meta={"ui": {"resourceUri": EXPLORER_URI}})
+    async def render_scam_explorer(
+        run_id: UUID,
+        watch_id: UUID | None = None,
+    ) -> ResearchReport:
+        """Open the findings explorer once as the final tool after evidence retrieval.
+
+        Supply the existing terminal run_id. Only for a still-active run whose wait ended
+        at expiry, zero remaining waits or capacity, include its watch_id. Never starts
+        research or a watch. If unavailable, use the latest report for the narrative.
+        """
+        return await reports().explorer(run_id, watch_id=watch_id)
+
     @server.tool(annotations=READ)
     async def wait_for_scam_report(
         run_id: UUID,
@@ -281,7 +293,7 @@ def build_mcp(application):
 
         Pass the same run/watch IDs, the latest revision, and the same page limit/offset.
         Honor next_check_after_seconds. Stop at terminal, expired, limit_reached or capacity;
-        show the available report and limitations. No provider calls, new jobs, research allowance
+        then fetch evidence and call render_scam_explorer once. No provider calls, jobs, allowance
         changes or DB connection held while sleeping. Only operational watch counters change.
         Closing a watcher never cancels shared research. Resume explicitly with follow_run_id.
         """

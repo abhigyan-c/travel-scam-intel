@@ -186,3 +186,16 @@ test("initial report waits for handshake and consumes only one delivery", async 
     assert.equal(listeners.size, 0);
   }
 });
+
+test("bounded snapshots stay paused until explicit resume", async () => {
+  for (const wait_status of ["expired", "limit_reached", "capacity"]) {
+    const h = harness();
+    await h.controller.start(report({wait_status}));
+    assert.equal(h.controller.paused, true);
+    assert.equal(await h.step(), false);
+    assert.deepEqual(h.calls.map(call => call.name), ["get_scam_report"]);
+    await h.controller.resume();
+    assert.equal(await h.step(), true);
+    assert.equal(h.calls.filter(call => call.name === "watch_scam_report").length, 1);
+  }
+});

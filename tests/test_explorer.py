@@ -5,21 +5,22 @@ from app.explorer import EXPLORER_URI, REPORTER_URI, explorer_html, reporter_htm
 from app.main import create_app
 
 
-async def test_ui_resource_and_attachment_only_on_initial_request():
+async def test_ui_resource_and_attachment_only_on_render():
     application = create_app(Settings(_env_file=None, environment="test"))
     async with Client(application.state.mcp_server, mode="legacy") as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
         resources = await client.list_resources()
         result = await client.read_resource(EXPLORER_URI)
     assert {str(resource.uri) for resource in resources.resources} == {EXPLORER_URI, REPORTER_URI}
-    assert tools["request_scam_report"].meta["ui"]["resourceUri"] == EXPLORER_URI
+    assert tools["render_scam_explorer"].meta["ui"]["resourceUri"] == EXPLORER_URI
+    assert tools["render_scam_explorer"].annotations.read_only_hint
     assert tools["watch_scam_report"].meta["ui"]["visibility"] == ["app"]
     assert tools["watch_scam_report"].annotations.open_world_hint is False
     assert tools["watch_scam_report"].annotations.idempotent_hint is False
     assert not any(
         "resourceUri" in (tool.meta or {}).get("ui", {})
         for name, tool in tools.items()
-        if name not in {"request_scam_report", "open_scam_report_form"}
+        if name not in {"render_scam_explorer", "open_scam_report_form"}
     )
     content = result.contents[0]
     assert content.mime_type == "text/html;profile=mcp-app"

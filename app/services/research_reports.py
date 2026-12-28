@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+from collections import deque
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -43,11 +44,16 @@ def stable(value):
     return value
 
 
+MAX_ACTIVE_WAITS = 8
+
+
 class ResearchReports:
     def __init__(self, sessions, settings, *, clock=None, admission=None):
         self.sessions, self.settings = sessions, settings
         self.clock = clock or (lambda: datetime.now(UTC))
         self.active_waits = 0
+        # Capacity may recover between a rejected wait and the final render.
+        self.capacity_stops: deque[UUID] = deque(maxlen=256)
         self.admission = admission
 
     async def get(self, run_id, *, limit=5, offset=0, watch_id=None):
@@ -228,14 +234,30 @@ class ResearchReports:
         result = await self.get(run_id, watch_id=watch_id)
         return {**result, "queue_pending": pending}
 
+    async def explorer(self, run_id, *, watch_id=None) -> ResearchReport:
+        report = ResearchReport.model_validate(await self.get(run_id, watch_id=watch_id))
+        if report.latest_run.terminal:
+            return report
+        watch = report.watch
+        if watch is None:
+            raise IntelligenceInputError("report_still_active")
+        if watch.expires_at <= self.clock():
+            status = "expired"
+        elif watch.waits_remaining == 0:
+            status = "limit_reached"
+        elif watch.id in self.capacity_stops:
+            status = "capacity"
+        else:
+            raise IntelligenceInputError("report_still_active")
+        return report.model_copy(update={"wait_status": status})
+
     async def wait(self, run_id, watch_id, after_revision, *, wait_seconds=3, limit=5, offset=0):
         if not 0 <= wait_seconds <= 5:
             raise IntelligenceInputError("invalid_wait_seconds")
-        if self.active_waits >= 8:
-            return {
-                **await self.get(run_id, watch_id=watch_id, limit=limit, offset=offset),
-                "wait_status": "capacity",
-            }
+        if self.active_waits >= MAX_ACTIVE_WAITS:
+            snapshot = await self.get(run_id, watch_id=watch_id, limit=limit, offset=offset)
+            self.capacity_stops.append(watch_id)
+            return {**snapshot, "wait_status": "capacity"}
         self.active_waits += 1
         try:
             now = self.clock()

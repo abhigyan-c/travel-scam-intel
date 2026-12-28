@@ -1067,19 +1067,25 @@ The automatically updating report UI remains PR 33. The deployed single-prompt
 ChatGPT check passed on 2026-11-21 with six automatic waits and terminal partial
 results; the rollout document records measurement limits and presentation caveats.
 
-## ChatGPT explorer (PR 33)
+## ChatGPT explorer
 
-`request_scam_report` now attaches one MCP Apps progress/report view with public scam
-cards, confidence/scope/area/category/freshness filters, sorting and paginated evidence.
-It follows the same run with its own bounded watch; Pause, Resume and reconnect do
-not start research. Refresh the ChatGPT connection after deployment to discover the
-resource and the app-only `watch_scam_report` tool (eleven server tools, ten visible
-to the model). No additional credentials or UI hosting are needed.
+ChatGPT follows the research run in the conversation. After evidence retrieval it
+calls `render_scam_explorer` once with the existing run ID. The request, wait and
+read tools do not attach widgets. The explorer rechecks current public findings
+and offers filters, sorting and paginated evidence.
 
-The view can update after an early assistant final answer; it cannot promise to
-wake the assistant for a new narrative. Existing conversational waiting stays in
-place. Actual ChatGPT UI acceptance remains pending review/merge/deploy; see
-[implementation, local preview and release checks](docs/pr33-scam-explorer.md).
+If waiting ends while research continues, ChatGPT supplies the matching watch ID
+for a paused snapshot. Resume follows the same run without queuing research.
+Capacity stops are remembered for the most recent 256 capacity rejections in the
+serving process. After a restart or eviction the snapshot can be unavailable.
+The assistant should still provide the latest sourced report and its limitations.
+
+After deployment refresh the ChatGPT connection. In a new chat request research
+for an approved destination with an active run. Verify that progress appears in
+the conversation and one explorer opens without refreshing after the waits.
+Repeat with an already finished run and confirm that evidence and filters work.
+See the [original explorer preview](docs/pr33-scam-explorer.md) for local testing.
+
 Run `node --test tests/ui/*.test.mjs` alongside the Python tests (Node 22, no npm install).
 
 ## ChatGPT incident reporting (PR 34)

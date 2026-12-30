@@ -196,7 +196,23 @@ class Progress:
             )
         )
 
-    def candidate_can_advance(self, item):
+    def window_calls(self, limit):
+        """Share remaining reservations across jobs without increasing the root cap."""
+        remaining = self.remaining("llm_calls")
+        windows = 4 - self.cursor.jobs
+        if limit < 6 or remaining < 6:
+            return limit
+        return min(limit, max(5, (remaining + windows - 1) // windows))
+
+    def upstream_available(self, *, saved=False):
+        # Saved documents can reuse relevance. Fresh work needs a classifier too.
+        minimum = 2 if saved else 3
+        if self.cursor.caps["llm_calls"] < 6:
+            minimum = 1
+        return self.remaining("llm_calls") >= minimum
+
+    @staticmethod
+    def needs_application(item):
         applied = item.get("applied", {})
         if any(c not in applied for c in item.get("summary", {}).get("claim_ids", [])):
             return True
@@ -206,7 +222,12 @@ class Progress:
             for h in value.get("hypothesis_ids", [])
         ):
             return True
-        if self.remaining("llm_calls") <= 0:
+        return False
+
+    def candidate_can_advance(self, item):
+        if self.needs_application(item):
+            return True
+        if not self.upstream_available(saved=bool(item.get("document_id"))):
             return False
         if item.get("document_id"):
             return bool(item.get("charged_document") or self.remaining("documents") > 0)
@@ -218,7 +239,7 @@ class Progress:
             for item in self.cursor.candidates.values()
             if not item.get("done") and not item.get("terminal")
         ) or bool(
-            self.remaining("llm_calls") > 0
+            self.upstream_available()
             and self.remaining("queries") > 0
             and self.remaining("fetches") > 0
             and self.remaining("documents") > 0

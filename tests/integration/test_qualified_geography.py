@@ -315,3 +315,33 @@ async def test_previously_recorded_sensitive_claim_is_not_unheld_by_reprocessing
     )
     assert all(r["geography_check"] and r["public_patterns"] == 0 for r in rows)
     assert rows[1]["llm_calls"] == 0
+
+
+@pytest.mark.parametrize(
+    "quote,expected",
+    [
+        ("At Grand Palace, a stranger falsely said the attraction was closed.", "Grand Palace"),
+        ("In Bangkok, a driver demanded an extra payment.", "Bangkok"),
+        ("In Lisbon, a driver demanded an extra payment.", None),
+        ("In Bangkok, a tourist visited a market.", None),
+        ("In Bangkok, a tourist was scammed in Lisbon.", None),
+        ("In Bangkok, a visitor arrived. A driver overcharged me.", None),
+        ("A driver overcharged me.", None),
+    ],
+)
+async def test_recover_web_place_only_from_grounded_prefix(session, quote, expected):
+    from app.db.web_geography import recover_place
+
+    parent = await place(session, "Bangkok")
+    claim, doc = await quoted_claim(session, None, quote=quote)
+    original = await resolve_claim(session, claim.id, parent_id=parent.id)
+    result = await recover_place(session, claim.id, parent.id, original)
+    assert result.text == expected
+    assert claim.structured_data["publication_status"] == "held"
+    assert claim.structured_data["location"] is None
+    if expected:
+        span = claim.structured_data["location_source"]
+        assert doc.clean_text[span["start"] : span["end"]] == expected
+        assert claim.location_id == (await place(session, expected)).id
+    else:
+        assert claim.location_id is None

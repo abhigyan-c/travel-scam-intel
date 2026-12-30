@@ -515,6 +515,10 @@ async def run_location_job(ctx, job_id: str):
                 seconds_cap=3 * sum(p.timeout for p in phases),
             )
         progress = Progress(cursor, persist)
+        if "scheduler_limits" not in payload and payload["phase"] != "initial":
+            limits = limits.model_copy(
+                update={"llm_calls": progress.window_calls(limits.llm_calls)}
+            )
         granted = await progress.reserve_time(limits.timeout)
         if granted <= 0:
             summary = {"status": "partial", "complete": False, "error_code": "run_time_limit"}

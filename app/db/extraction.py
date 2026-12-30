@@ -15,6 +15,7 @@ from app.integrations.sarvam import MODEL, Sarvam
 from app.models import Claim, ClaimExtraction, Document
 from app.models.document import DocumentStatus
 from app.relevance import RelevanceResult
+from app.web_extraction import WebExtraction
 
 
 class DocumentExtraction(BaseModel):
@@ -41,6 +42,7 @@ async def extract_document(
     *,
     timeout: float = 45,
     max_passages: int = 6,
+    web_research: bool = False,
     checkpoint=None,
 ) -> DocumentExtraction:
     if timeout <= 0 or not 1 <= max_passages <= 20:
@@ -69,6 +71,36 @@ async def extract_document(
     complete = relevance.complete
     deadline = asyncio.get_running_loop().time() + timeout
     attempted = 0
+
+    def review_key_for(passage):
+        return hashlib.sha256(
+            f"{MODEL}:{PROMPT_VERSION}:{text_hash}:{passage.start}:{passage.end}".encode()
+        ).hexdigest()
+
+    web = None
+    if web_research:
+        pairs = {}
+        relevant = relevance.relevant_passages
+        if len(relevant) > 1:
+            cached = set(
+                (
+                    await session.execute(
+                        select(ClaimExtraction.passage_start, ClaimExtraction.passage_end).where(
+                            ClaimExtraction.document_id == document_id,
+                            ClaimExtraction.clean_text_hash == text_hash,
+                            ClaimExtraction.model == MODEL,
+                            ClaimExtraction.prompt_version == PROMPT_VERSION,
+                        )
+                    )
+                ).tuples()
+            )
+            reviews = document.document_metadata.get("empty_extraction_reviews", {})
+            fresh_passages = [p for p in relevant if (p.start, p.end) not in cached][:max_passages]
+            # Never bundle a review or cross a review checkpoint.
+            for first, second in zip(fresh_passages[::2], fresh_passages[1::2], strict=False):
+                if review_key_for(first) not in reviews and review_key_for(second) not in reviews:
+                    pairs[first.start] = second
+        web = WebExtraction(client, pairs)
 
     async def locked_document():
         current = await session.scalar(
@@ -113,9 +145,7 @@ async def extract_document(
             if remaining <= 0:
                 complete = False
                 break
-            review_key = hashlib.sha256(
-                f"{MODEL}:{PROMPT_VERSION}:{text_hash}:{passage.start}:{passage.end}".encode()
-            ).hexdigest()
+            review_key = review_key_for(passage)
             pending = document.document_metadata.get("empty_extraction_reviews", {}).get(review_key)
             if pending and pending.get("state") == "failed":
                 attempts.append(
@@ -131,7 +161,9 @@ async def extract_document(
             try:
                 async with asyncio.timeout(remaining):
                     if not pending:
-                        result = await extract_passage(passage, client)
+                        if web:
+                            web.passage = passage
+                        result = await extract_passage(passage, web or client)
                         attempts.append(
                             {
                                 "passage_start": passage.start,
@@ -287,6 +319,15 @@ async def extract_document(
                             if overlap or same_quote:
                                 inherited.append(str(prior.id))
                         held = held or bool(inherited)
+                        reasons = []
+                        if extracted.sensitive:
+                            reasons.append("model_sensitive")
+                        if extracted.entities:
+                            reasons.append("identified_party")
+                        if pending and pending.get("preserve_hold"):
+                            reasons.append("prior_attempt")
+                        if inherited:
+                            reasons.append("overlapping_hold")
                         normalized = " ".join(
                             unicodedata.normalize("NFKC", extracted.claim).split()
                         ).casefold()
@@ -306,10 +347,12 @@ async def extract_document(
                                     "unresolved_location": extracted.location,
                                     "publication_status": "held" if held else "unreviewed",
                                     "sensitive": held,
+                                    **({"hold_reasons": reasons} if held else {}),
                                     **({"hold_inherited_from": inherited} if inherited else {}),
                                     "extraction": {
                                         "model": MODEL,
                                         "prompt_version": PROMPT_VERSION,
+                                        **({"web_policy": "paired-v1"} if web else {}),
                                         "relevance_prompt_version": relevance.prompt_version,
                                         "clean_text_hash": text_hash,
                                         "passage_start": passage.start,

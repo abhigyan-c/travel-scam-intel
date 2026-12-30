@@ -435,3 +435,15 @@ async def test_changed_clean_text_creates_new_run_and_keeps_old_claims(session, 
         )
         == 2
     )
+
+
+async def test_named_party_forces_hold_when_provider_marks_claim_non_sensitive(session, document):
+    client = client_with_claim()
+    extracted = client.complete.return_value.data.claims[0]
+    assert extracted.entities == ["Acme Tours"]
+    extracted.sensitive = False
+    result = await extract_document(session, document.id, relevance(document), client)
+    stored = await session.get(Claim, result.claim_ids[0])
+    assert stored.structured_data["publication_status"] == "held"
+    assert stored.structured_data["sensitive"] is True
+    assert stored.structured_data["hold_reasons"] == ["identified_party"]

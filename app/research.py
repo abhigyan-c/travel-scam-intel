@@ -15,6 +15,7 @@ from app.db.extraction import extract_document
 from app.db.ingestion import ingest_url
 from app.db.processing import process_document
 from app.db.session import create_database_engine
+from app.db.web_geography import recover_place
 from app.discovery import DISCOVERY_VERSION, DiscoveryResponse, discover, generate_queries
 from app.integrations.fetch import FETCH_ERROR_CODES, Fetcher, FetchError
 from app.integrations.sarvam import MODEL, Completion
@@ -242,7 +243,7 @@ async def research_location(
         if progress.pending(location) or asyncio.get_running_loop().time() >= deadline:
             return
         plan = progress.pending_queries()
-        if plan and progress.remaining("llm_calls") > 0:
+        if plan and progress.upstream_available():
             began = asyncio.get_running_loop().time()
             discovery = await discover(
                 location,
@@ -279,17 +280,21 @@ async def research_location(
         if asyncio.get_running_loop().time() >= deadline:
             limited = True
             break
+        item = progress.cursor.candidates[candidate_key(candidate.url)] if progress else {}
+        if progress and not progress.candidate_can_advance(item):
+            limited = True
+            continue
+        if progress and protect_resolution and not progress.needs_application(item):
+            minimum = 2 if item.get("document_id") else 3
+            if budget.available() < minimum:
+                limited = True
+                continue
         if not acquisition.allow(candidate.url):
             if progress:
-                item = progress.cursor.candidates[candidate_key(candidate.url)]
                 item.update(
                     terminal=True, errors=[{"stage": "acquisition", "code": "host_deferred"}]
                 )
                 await progress.save()
-            continue
-        item = progress.cursor.candidates[candidate_key(candidate.url)] if progress else {}
-        if progress and not progress.candidate_can_advance(item):
-            limited = True
             continue
         error_start = len(errors)
         document = None
@@ -413,9 +418,7 @@ async def research_location(
                 lambda document=document, prior=prior: classify_text(
                     document.clean_text,
                     relevance_client,
-                    max_passages=min(
-                        limits.passages, max(1, (limits.llm_calls - budget.calls) // 2)
-                    ),
+                    max_passages=min(limits.passages, max(1, budget.available() // 2)),
                     # Classification must leave time to extract its completed passages.
                     timeout=max(0.01, (deadline - asyncio.get_running_loop().time()) / 2),
                     prior=prior,
@@ -449,6 +452,7 @@ async def research_location(
                 document_id,
                 decision,
                 extraction_client,
+                web_research=progress is not None and on_claim is not None,
                 max_passages=limits.passages,
                 # A saved claim also needs time to resolve/apply before the phase ends.
                 timeout=max(
@@ -472,13 +476,14 @@ async def research_location(
         for identity in extraction.claim_ids:
             outcome = item.get("applied", {}).get(str(identity))
             if outcome is None:
-                resolution = await stage(
-                    "resolution",
-                    candidate.url,
-                    lambda identity=identity: resolve_claim(
+
+                async def resolve_web_claim(identity=identity):
+                    result = await resolve_claim(
                         session, identity, parent_id=target_id, create_provisional=True
-                    ),
-                )
+                    )
+                    return await recover_place(session, identity, target_id, result)
+
+                resolution = await stage("resolution", candidate.url, resolve_web_claim)
                 if resolution is None:
                     continue
                 resolutions.append(

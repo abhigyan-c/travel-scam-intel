@@ -113,3 +113,20 @@ async def test_failed_fence_prevents_external_call():
     with pytest.raises(ResearchLeaseLost):
         await SavedSearch(provider, progress).search("q")
     provider.search.assert_not_called()
+
+
+async def test_refresh_spreads_calls_and_reserves_final_comparison():
+    value = cursor(plan=["q"])
+    value.caps["llm_calls"] = 24
+    progress = Progress(value, AsyncMock())
+    for job, expected in enumerate([8, 9, 9], 1):
+        value.jobs = job
+        assert progress.window_calls(24) == expected
+        for _ in range(expected - 1):
+            assert await progress.charge("llm_calls")
+    assert progress.remaining("llm_calls") == 1
+    assert not progress.can_advance()
+    assert not progress.candidate_can_advance({"document_id": "d", "charged_document": True})
+    assert progress.candidate_can_advance({"summary": {"claim_ids": ["c"]}})
+    assert await progress.charge("llm_calls")
+    assert not await progress.charge("llm_calls")

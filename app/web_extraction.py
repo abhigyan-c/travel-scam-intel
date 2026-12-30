@@ -1,18 +1,22 @@
 """Batch independent first attempts only. Reviews always run on one passage."""
 
 import json
+import re
+from datetime import datetime
 
 from pydantic import ConfigDict, create_model
 
-from app.extraction import SYSTEM_PROMPT, source_bound_schema
+from app.extraction import SYSTEM_PROMPT, GroundingError, source_bound_schema, validate_grounding
 from app.integrations.sarvam import Completion
 
-WEB_POLICY = "paired-v2"
+WEB_POLICY = "paired-v3"
 
 GUIDANCE = """
-Describe the specific mechanism in claim, using only the retained quote. For optional
-approach, methods and warning_signs, prefer [] over a paraphrase. Only literal contiguous
-substrings of evidence_quote are allowed. No punctuation or case changes.
+Describe the specific mechanism in claim using only the retained quote. Keep the
+mechanism separate from location and occurrence time. Never guess missing metadata.
+For a single act explicitly at multiple landmarks, copy the contiguous list as location.
+For optional approach, methods and warning_signs, prefer [] over paraphrases. Only literal
+contiguous substrings of evidence_quote are allowed. No punctuation or case changes.
 Choose a quote containing both the deceptive act and its explicit place when available.
 Copy the most specific stated place into location. A generic phrase like "the hall"
 is not a geographic name. Never infer geography from a nearby unrelated sentence.
@@ -35,14 +39,67 @@ methods, approaches and warning signs if needed. Return empty claims for unsuppo
 """
 
 
+def enrich_claims(batch, passage):
+    """Validate the mechanism and identity first, then attach independent source fields."""
+    empty = dict(location=None, occurred_at=None, methods=[], approach=[], warning_signs=[])
+    core = [claim.model_copy(update=empty) for claim in batch.claims]
+    try:
+        validate_grounding(batch.model_copy(update={"claims": core}), passage)
+    except GroundingError:
+        # Keep the original rejection intact for the normal review and hold path.
+        return batch, []
+    dropped = set()
+    enriched = []
+    for base, original in zip(core, batch.claims, strict=True):
+        quote = original.evidence_quote
+        fields = {}
+        for key in ("methods", "approach", "warning_signs"):
+            values = getattr(original, key)
+            fields[key] = [v for v in values if v.strip() and v in quote]
+            if values != fields[key]:
+                dropped.add(key)
+        for key in ("location", "occurred_at"):
+            value = getattr(original, key)
+            if value is None:
+                continue
+            if value.strip() and re.search(r"(?<!\w)" + re.escape(value) + r"(?!\w)", quote):
+                if key == "location":
+                    fields[key] = value
+                    continue
+                try:
+                    when = datetime.fromisoformat(value)
+                except ValueError:
+                    pass
+                else:
+                    if when.tzinfo is not None:
+                        fields[key] = value
+                        continue
+            dropped.add(key)
+            # An unsupported value repeated in the summary cannot become public.
+            if value.casefold() in original.claim.casefold() and value not in quote:
+                fields["sensitive"] = True
+        enriched.append(base.model_copy(update=fields))
+    return batch.model_copy(update={"claims": enriched}), sorted(dropped)
+
+
 class WebExtraction:
     def __init__(self, client, pairs):
         self.client = client
         self.pairs = pairs
         self.saved = {}
         self.passage = None
+        self.discarded = {}
 
     async def complete(self, *, system, user, schema):
+        result = await self._request(system=system, user=user, schema=schema)
+        if result.data is None:
+            return result
+        batch, dropped = enrich_claims(result.data, self.passage)
+        if dropped:
+            self.discarded[self.passage.start] = dropped
+        return result.model_copy(update={"data": batch})
+
+    async def _request(self, *, system, user, schema):
         if system != SYSTEM_PROMPT:
             # A correction is always a fresh selection from the original passage.
             return await self.client.complete(

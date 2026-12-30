@@ -456,6 +456,10 @@ async def test_web_policy_retries_legacy_rejection_once_and_preserves_hold(
     client = client_with_claim()
     invalid = ExtractedClaim.model_validate({**CASE["claim"], "location": "invented"})
     rejected = Completion(data=ClaimBatch(claims=[invalid]), requests=1)
+    unsupported = Completion(
+        data=ClaimBatch(claims=[invalid.model_copy(update={"evidence_quote": "fabricated quote"})]),
+        requests=1,
+    )
     repaired = ExtractedClaim.model_validate(
         {
             **CASE["claim"],
@@ -469,7 +473,7 @@ async def test_web_policy_retries_legacy_rejection_once_and_preserves_hold(
     client.complete.side_effect = [
         rejected,
         rejected,
-        Completion(data=ClaimBatch(claims=[repaired]), requests=1) if valid else rejected,
+        Completion(data=ClaimBatch(claims=[repaired]), requests=1) if valid else unsupported,
     ]
     decision = relevance(document)
     baseline = await extract_document(session, document.id, decision, client)
@@ -484,3 +488,59 @@ async def test_web_policy_retries_legacy_rejection_once_and_preserves_hold(
         assert "prior_attempt" in stored.structured_data["hold_reasons"]
     else:
         assert not result.claim_ids
+
+
+@pytest.mark.parametrize(
+    "phrase, count",
+    [
+        ("Torre de Belém and Jerónimos Monastery", 2),
+        ("Torre de Belém and Grand Palace", 1),
+        ("Torre de Belém and Belém Tower", 1),
+        ("Lisbon and Jerónimos Monastery", 1),
+        ("Torre de Belém and Unknown Monument", 1),
+    ],
+)
+async def test_web_joint_landmarks_share_provenance_and_holds(session, document, phrase, count):
+    from app.db.resolution import resolve_claim
+
+    quote = f"Authorities investigated a ticket scam at the {phrase}."
+    document.clean_text = quote
+    document.clean_text_hash = hashlib.sha256(quote.encode()).hexdigest()
+    await session.flush()
+    data = ExtractedClaim.model_validate(
+        {
+            **CASE["claim"],
+            "location": phrase,
+            "entities": [],
+            "sensitive": True,
+            "claim": quote,
+            "evidence_quote": quote,
+            "occurred_at": None,
+            "methods": [],
+            "warning_signs": [],
+            "approach": [],
+        }
+    )
+    client = AsyncMock()
+    client.complete.return_value = Completion(data=ClaimBatch(claims=[data]), requests=1)
+    ids = []
+    for _ in range(2):
+        result = await extract_document(
+            session, document.id, relevance(document), client, web_research=True
+        )
+        assert result.complete and len(result.claim_ids) == count
+        ids.append(result.claim_ids)
+    assert ids[0] == ids[1]
+    client.complete.assert_awaited_once()
+    if count == 2:
+        rows = [await session.get(Claim, i) for i in ids[0]]
+        assert rows[0].extraction_id == rows[1].extraction_id
+        assert (await session.get(ClaimExtraction, rows[0].extraction_id)).claim_count == 2
+        for row in rows:
+            assert row.structured_data["publication_status"] == "held"
+            assert row.structured_data["evidence_quote"] == quote
+            assert row.structured_data["joint_location"] == phrase
+            assert len(row.structured_data["location_mentions"]) == 2
+            resolution = await resolve_claim(session, row.id, create_provisional=False)
+            assert resolution.status == "resolved"
+        assert rows[0].location_id != rows[1].location_id

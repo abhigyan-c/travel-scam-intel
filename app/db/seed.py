@@ -23,6 +23,8 @@ SEED_LOCATIONS = (
     ("Portugal", None, "PT", LocationType.COUNTRY),
     ("Lisbon", "Portugal", "PT", LocationType.CITY),
     ("Lisbon Airport", "Lisbon", "PT", LocationType.POINT_OF_INTEREST),
+    ("Belém Tower", "Lisbon", "PT", LocationType.POINT_OF_INTEREST),
+    ("Jerónimos Monastery", "Lisbon", "PT", LocationType.POINT_OF_INTEREST),
     ("Fiji", None, "FJ", LocationType.COUNTRY),
     ("Nadi", "Fiji", "FJ", LocationType.CITY),
     ("Suva", "Fiji", "FJ", LocationType.CITY),
@@ -32,6 +34,12 @@ SEED_LOCATIONS = (
 SEED_ALIASES = (
     ("BKK", "Bangkok"),
     ("Lisboa", "Lisbon"),
+    ("Torre de Belém", "Belém Tower"),
+    ("Tower of Belém", "Belém Tower"),
+    ("Belem Tower", "Belém Tower"),
+    ("Torre de Belem", "Belém Tower"),
+    ("Jeronimos Monastery", "Jerónimos Monastery"),
+    ("Mosteiro dos Jerónimos", "Jerónimos Monastery"),
     ("Lisbon Airport (LIS)", "Lisbon Airport"),
     ("Humberto Delgado Airport", "Lisbon Airport"),
 )

@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.core.config import Settings
 from app.db.claim_pipeline import apply_and_score_claim, embed_hypothesis
+from app.db.corroboration import priorities, public_support
 from app.db.demand import record_demand
 from app.db.jobs import create_job, dispatch_pending
 from app.db.research_runs import finish_run, fresh_run, new_run, observe
@@ -373,6 +374,9 @@ async def _finish(ctx, identity, token, summary):
             and summary.get("continuation_pending")
             and summary.get("made_progress")
             and summary.get("productive")
+            and (
+                cursor.jobs == BASE_JOBS or summary.get("new_resolved") or summary.get("new_public")
+            )
             and "scheduler_limits" not in job.payload
         ):
             window = Progress(cursor, None)
@@ -503,10 +507,27 @@ async def run_location_job(ctx, job_id: str):
         await progress.save(session)
 
     async def on_claim(session, claim_id, budget):
+        claim = await session.get(Claim, claim_id, populate_existing=True)
+        data = claim.structured_data
+        if (
+            claim.location_id
+            and data.get("publication_status") in {"unreviewed", "approved"}
+            and data.get("sensitive") is False
+            and data.get("entities") == []
+            and str(claim_id) in progress.new_locations
+        ):
+            progress.resolved.add(claim_id)
+        prior_support = await public_support(session, claim_id)
         result = await apply_and_score_claim(
             session, claim_id, embedder=ctx["embedder"], client=budget
         )
         job = await session.get(ResearchJob, identity)
+        if (
+            result.get("hypothesis_ids")
+            and not prior_support
+            and await public_support(session, claim_id)
+        ):
+            progress.published.add(claim_id)
         await observe(session, job, progress.cursor, claim_id, result)
         return result
 
@@ -547,6 +568,10 @@ async def run_location_job(ctx, job_id: str):
         async with asyncio.timeout(limits.timeout):
             async with ctx["sessions"]() as session:
                 path = await get_location_path(session, UUID(payload["location_id"]))
+                if "scheduler_limits" not in payload:
+                    progress.topic_hint, progress.supporting_hosts = await priorities(
+                        session, path[-1].id
+                    )
                 # Name is only a search label; target identity remains the caller's resolved UUID.
                 result = await research_location(
                     session,
@@ -598,7 +623,11 @@ async def run_location_job(ctx, job_id: str):
     try:
         if progress:
             summary["continuation_pending"] = progress.has_work()
-            summary["productive"] = progress.productive
+            summary["new_resolved"] = len(progress.resolved)
+            summary["new_public"] = len(progress.published)
+            summary["productive"] = bool(
+                progress.productive or progress.resolved or progress.published
+            )
             summary["continuation_possible"] = progress.can_advance()
             if progress.has_work() and not progress.can_advance():
                 summary["stop_reason"] = "resource_limit"

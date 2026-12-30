@@ -96,9 +96,12 @@ Successful stage checkpoints remain available even when no final claim list was 
 
 ### Adaptive on-demand windows
 
-The initial allocation covers up to three jobs. A third or fourth job can earn one
-additional job if it finds new relevant passages or extracts new claims, uses a
-successful model call and still has work it can advance. Grant and enqueue occur
+The initial allocation covers up to three jobs. The third can earn another job
+for new relevant passages, new claims, newly resolved eligible claims or newly
+published support. The fourth can earn a fifth only for a newly resolved eligible
+claim or new public support. Both require a successful model call and work that
+can still advance. Job results record `new_resolved` and `new_public` as claim
+counts. Additional evidence for an existing pattern is not a new pattern. Grant and enqueue occur
 in one transaction. Scheduled work cannot earn extensions. Cached failures remain
 partial, and an unproductive job cannot extend the run.
 
@@ -115,6 +118,27 @@ corroboration. Web reviews constrain optional detail lists and preserve the clai
 quote, geography and moderation checks. A unique quote can use its immediately
 attached location prefix or explicit scam heading. The stored source offsets
 identify that context separately from the original evidence quote.
+
+### Evidence and corroboration
+
+A refresh can replace the second search query with a fixed topic chosen from a
+publicly supported pattern with just one observed web host at that destination.
+Only vocabulary from the topic list enters the query. Untried matching publishers
+take priority over the original host. The search order never awards independence
+credit. Evidence still passes the usual duplication and corroboration checks.
+
+For web claims, verify the source quote and implicated entities before enriching
+the mechanism. Keep supported optional details independently. Discarded field
+names, without rejected values, are recorded in extraction metadata. A missing
+occurrence time stays unknown. A contradictory value that leaks into the summary
+forces a hold. Anonymous incident submissions keep their existing validation path.
+
+An explicit document scope declaration can support a nearby unique, matching
+quote when there is no competing scope. Store the declaration offsets separately.
+A single act explicitly at two or three distinct, catalogued sibling landmarks
+can produce one location-specific claim per landmark. The projections share the
+source, extraction ID and quote, retain their holds and record all location spans.
+They do not establish independent corroboration or a citywide risk.
 
 ## Durable delivery and recovery
 

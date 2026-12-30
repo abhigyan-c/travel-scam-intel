@@ -389,3 +389,45 @@ async def test_adjacent_geography_is_exact_and_preserves_held_quote(
         assert span["end"] <= len(prefix)
     else:
         assert claim.location_id is None
+
+
+@pytest.mark.parametrize(
+    ("context", "expected"),
+    [
+        ("This guide covers taxi scams in Lisbon. Drivers may refuse the meter. ", "Lisbon"),
+        ("This guide covers taxi scams in Lisbon. We also visited Porto. ", None),
+        ("This guide covers ticket scams in Lisbon. Drivers may refuse the meter. ", None),
+        ("This guide covers taxi scams in Bangkok. Drivers may refuse the meter. ", None),
+        ("This guide covers taxi scams in Lisbon.\nThis guide covers taxi scams in Porto.\n", None),
+        ("Lisbon travel guide. Drivers may refuse the meter. ", None),
+    ],
+)
+async def test_document_scope_is_grounded_and_topic_specific(session, context, expected):
+    from app.db.web_geography import recover_place
+
+    parent = await place(session, "Lisbon")
+    quote = "A taxi driver demanded double the agreed fare."
+    claim, doc = await quoted_claim(session, None, quote=quote)
+    doc.clean_text = context + quote
+    doc.clean_text_hash = hashlib.sha256(doc.clean_text.encode()).hexdigest()
+    claim.structured_data = {
+        **claim.structured_data,
+        "extraction": {
+            "quote_start": len(context),
+            "quote_end": len(doc.clean_text),
+            "clean_text_hash": doc.clean_text_hash,
+        },
+    }
+    await session.flush()
+    original = await resolve_claim(session, claim.id, parent_id=parent.id)
+    result = await recover_place(session, claim.id, parent.id, original)
+    assert result.text == expected
+    if expected:
+        ref = claim.structured_data["location_source"]
+        assert ref["method"] == "document_scope"
+        assert doc.clean_text[ref["support_start"] : ref["support_end"]] == (
+            "This guide covers taxi scams in Lisbon."
+        )
+        assert claim.structured_data["publication_status"] == "held"
+    else:
+        assert claim.location_id is None

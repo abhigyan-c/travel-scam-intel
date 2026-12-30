@@ -161,3 +161,26 @@ def test_no_extensions_for_denied_quota_or_no_runnable_work():
     assert value.model_dump() == before
     value.plan = []
     assert not progress.extend_if_productive(ResearchLimits(), [{"requests": 1}])
+
+
+def test_independent_mechanism_leads_are_prioritized_without_excluding_other_sources():
+    value = cursor()
+    progress = Progress(value, AsyncMock())
+    progress.topic_hint = "taxi"
+    progress.supporting_hosts = {"known.org"}
+    progress.add(
+        [
+            SearchResult(url=f"https://{host}/article", position=i, title=title, query="q")
+            for i, (host, title) in enumerate(
+                [
+                    ("known.org", "Lisbon taxi scams"),
+                    ("cdn.known.org", "Lisbon taxi fares"),
+                    ("unrelated.org", "Lisbon scams"),
+                    ("new.org", "Lisbon meter fraud"),
+                ],
+                1,
+            )
+        ]
+    )
+    assert [r.position for r in progress.pending("Lisbon")] == [4, 3, 1, 2]
+    assert value.used == {}

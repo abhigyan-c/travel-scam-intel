@@ -21,6 +21,7 @@ from app.integrations.fetch import FETCH_ERROR_CODES, Fetcher, FetchError
 from app.integrations.sarvam import MODEL, Completion
 from app.integrations.serper import Serper
 from app.integrations.storage import create_storage_client
+from app.models import Claim
 from app.models.document import DocumentStatus
 from app.processing import PROCESSING_VERSION
 from app.relevance import PROMPT_VERSION, RelevanceResult, classify_text
@@ -226,9 +227,13 @@ async def research_location(
     fetched, eligible = 0, 0
     limited = discovery.truncated
     if progress:
+        plan = generate_queries(location, topic=topic)
+        if progress.topic_hint and not topic:
+            # Spend an existing slot. Keep the plan stable across resumed jobs.
+            plan[1] = f"{location} {progress.topic_hint} scams traveler reports"
         progress.reconcile(
             {"location_id": str(target_id), "location": location, "topic": topic},
-            generate_queries(location, topic=topic),
+            progress.cursor.plan or plan,
         )
 
     async def candidates():
@@ -490,10 +495,14 @@ async def research_location(
             if outcome is None:
 
                 async def resolve_web_claim(identity=identity):
+                    previous_location = (await session.get(Claim, identity)).location_id
                     result = await resolve_claim(
                         session, identity, parent_id=target_id, create_provisional=True
                     )
-                    return await recover_place(session, identity, target_id, result)
+                    result = await recover_place(session, identity, target_id, result)
+                    if progress and result and result.location_id and not previous_location:
+                        progress.new_locations.add(str(identity))
+                    return result
 
                 resolution = await stage("resolution", candidate.url, resolve_web_claim)
                 if resolution is None:

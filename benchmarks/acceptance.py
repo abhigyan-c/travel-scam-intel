@@ -96,7 +96,7 @@ def live_checks(snapshot):
                 type(value) is int and 0 <= value <= caps.get(key, -1)
                 for key, value in used.items()
             )
-            and 1 <= (progress.get("jobs") or 0) <= 3
+            and 1 <= (progress.get("jobs") or 0) <= 5
             and len(row["jobs"]) == progress.get("jobs")
             and 0 <= (progress.get("seconds_reserved") or 0) <= (progress.get("seconds_cap") or 0)
         )

@@ -7,7 +7,12 @@ from pydantic import ConfigDict, create_model
 from app.extraction import SYSTEM_PROMPT, source_bound_schema
 from app.integrations.sarvam import Completion
 
+WEB_POLICY = "paired-v2"
+
 GUIDANCE = """
+Describe the specific mechanism in claim, using only the retained quote. For optional
+approach, methods and warning_signs, prefer [] over a paraphrase. Only literal contiguous
+substrings of evidence_quote are allowed. No punctuation or case changes.
 Choose a quote containing both the deceptive act and its explicit place when available.
 Copy the most specific stated place into location. A generic phrase like "the hall"
 is not a geographic name. Never infer geography from a nearby unrelated sentence.
@@ -39,7 +44,13 @@ class WebExtraction:
 
     async def complete(self, *, system, user, schema):
         if system != SYSTEM_PROMPT:
-            return await self.client.complete(system=system, user=user, schema=schema)
+            # A correction is always a fresh selection from the original passage.
+            return await self.client.complete(
+                system=system + GUIDANCE + "\nFor this review use [] for approach, methods and "
+                "warning_signs. Retain the mechanism in claim and the exact source quote.",
+                user=user,
+                schema=source_bound_schema(self.passage, core_only=True),
+            )
         start = self.passage.start
         if start in self.saved:
             return self.saved.pop(start)

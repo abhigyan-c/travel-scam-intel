@@ -11,7 +11,7 @@ from app.acquisition import dedup_key, diversify
 from app.db.ingestion import DiscoveryResult
 from app.research_priority import evidence_priority
 
-DISCOVERY_VERSION = "discovery-v3"
+DISCOVERY_VERSION = "discovery-v4"
 
 
 class SearchResult(DiscoveryResult):
@@ -80,9 +80,9 @@ def generate_queries(location: str, *, topic: str | None = None) -> list[str]:
         for suffix in (
             "tourist scams",
             "common scams travel blog",
-            "tourist traps travel blog",
+            "tourist scams police travel advisory",
             "taxi scams",
-            "tourist fraud",
+            "tourist fraud local news reports",
             "scams Reddit",
         )
     ]

@@ -15,7 +15,7 @@ from app.integrations.sarvam import MODEL, Sarvam
 from app.models import Claim, ClaimExtraction, Document
 from app.models.document import DocumentStatus
 from app.relevance import RelevanceResult
-from app.web_extraction import WebExtraction
+from app.web_extraction import WEB_POLICY, WebExtraction
 
 
 class DocumentExtraction(BaseModel):
@@ -137,16 +137,17 @@ async def extract_document(
         run = await session.scalar(select(ClaimExtraction).where(*criteria))
         fresh = run is None
         if run is None:
-            if attempted >= max_passages:
-                complete = False
-                continue
-            attempted += 1
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                complete = False
-                break
             review_key = review_key_for(passage)
             pending = document.document_metadata.get("empty_extraction_reviews", {}).get(review_key)
+            if (
+                web
+                and pending
+                and pending.get("state") == "failed"
+                and pending.get("web_policy") != WEB_POLICY
+            ):
+                # Old failures did not retain all sensitivity signals from the last
+                # rejected answer. Never publish their replacement automatically.
+                pending = {**pending, "state": "pending", "preserve_hold": True}
             if pending and pending.get("state") == "failed":
                 attempts.append(
                     {
@@ -158,11 +159,19 @@ async def extract_document(
                 )
                 complete = False
                 continue
+            if attempted >= max_passages:
+                complete = False
+                continue
+            attempted += 1
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                complete = False
+                break
             try:
                 async with asyncio.timeout(remaining):
+                    if web:
+                        web.passage = passage
                     if not pending:
-                        if web:
-                            web.passage = passage
                         result = await extract_passage(passage, web or client)
                         attempts.append(
                             {
@@ -216,7 +225,7 @@ async def extract_document(
                     if pending:
                         result = await extract_passage(
                             passage,
-                            client,
+                            web or client,
                             review_empty=True,
                             invalid_entity=pending.get("reason") == "invalid_entity",
                             invalid_fields=pending.get("invalid_fields")
@@ -239,7 +248,12 @@ async def extract_document(
                 if pending and result.error in {"invalid_grounding", "invalid_entity_contract"}:
                     current = await locked_document()
                     reviews = dict(current.document_metadata["empty_extraction_reviews"])
-                    reviews[review_key] = {**pending, "state": "failed", "error": result.error}
+                    reviews[review_key] = {
+                        **pending,
+                        "state": "failed",
+                        "error": result.error,
+                        **({"web_policy": WEB_POLICY} if web else {}),
+                    }
                     current.document_metadata = {
                         **current.document_metadata,
                         "empty_extraction_reviews": reviews,
@@ -352,7 +366,7 @@ async def extract_document(
                                     "extraction": {
                                         "model": MODEL,
                                         "prompt_version": PROMPT_VERSION,
-                                        **({"web_policy": "paired-v1"} if web else {}),
+                                        **({"web_policy": WEB_POLICY} if web else {}),
                                         "relevance_prompt_version": relevance.prompt_version,
                                         "clean_text_hash": text_hash,
                                         "passage_start": passage.start,

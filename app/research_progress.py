@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from app.acquisition import AcquisitionPolicy, dedup_key, diversify
+from app.acquisition import AcquisitionPolicy, dedup_key, diversify, host_key
 from app.discovery import SearchResponse, SearchResult, SearchUsage, search_order, usable_url
 from app.integrations.fetch import FetchError
 
@@ -49,6 +49,10 @@ def candidate_key(url):
     return digest(dedup_key(url))
 
 
+BASE_JOBS = 3
+MAX_JOBS = 5
+
+
 class Cursor(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: str = "continuation-v1"
@@ -59,7 +63,7 @@ class Cursor(BaseModel):
     used: dict[str, int] = Field(default_factory=dict)
     seconds_cap: float = Field(gt=0, le=270)
     seconds_reserved: float = Field(default=0, ge=0)
-    jobs: int = Field(default=1, ge=1, le=3)
+    jobs: int = Field(default=1, ge=1, le=MAX_JOBS)
     queries: dict[str, dict] = Field(default_factory=dict, max_length=6)
     plan: list[str] = Field(default_factory=list, max_length=6)
     candidates: dict[str, dict] = Field(default_factory=dict, max_length=100)
@@ -85,6 +89,7 @@ class Progress:
         self.lock = asyncio.Lock()
         self.start_used = dict(cursor.used)
         self.seen_queries = set()
+        self.productive = False
 
     async def save(self, session=None):
         async with self.lock:
@@ -161,20 +166,29 @@ class Progress:
             if not item.get("done") and not item.get("terminal")
         ]
 
-        def ranked(values):
+        visited = {
+            host_key(i["source"]["url"])
+            for i in self.cursor.candidates.values()
+            if i.get("attempts") or i.get("document_id")
+        }
+
+        def ranked(values, *, fresh=False):
             return diversify(
                 sorted(
                     (SearchResult.model_validate(item["source"]) for item in values),
-                    key=lambda r: search_order(
-                        location,
-                        r,
-                        self.cursor.plan.index(r.query) if r.query in self.cursor.plan else 6,
+                    key=lambda r: (
+                        fresh and host_key(r.url) in visited,
+                        *search_order(
+                            location,
+                            r,
+                            self.cursor.plan.index(r.query) if r.query in self.cursor.plan else 6,
+                        ),
                     ),
                 )
             )
 
         return ranked([i for i in items if i.get("document_id")]) + ranked(
-            [i for i in items if not i.get("document_id")]
+            [i for i in items if not i.get("document_id")], fresh=True
         )
 
     def pending_queries(self):
@@ -196,10 +210,34 @@ class Progress:
             )
         )
 
+    def extend_if_productive(self, limits, usage):
+        """Grant one extra job at a time. Called once per fenced job before finalization."""
+        cursor = self.cursor
+        if not BASE_JOBS <= cursor.jobs < MAX_JOBS:
+            return False
+        if not any(call.get("requests") and not call.get("error") for call in usage):
+            return False
+        if any((call.get("error") or "").startswith("provider_budget") for call in usage):
+            return False
+        # Test a copy first. Never expand Serper reservations, replenish spent
+        # capacity, or buy a window just to revisit terminal reviews.
+        trial = cursor.model_copy(deep=True)
+        for name, extra in (("llm_calls", 12), ("fetches", 6), ("documents", 3)):
+            trial.caps[name] = min(100, trial.caps[name] + min(extra, getattr(limits, name)))
+        trial.seconds_cap = min(270, trial.seconds_cap + limits.timeout)
+        if (
+            trial.seconds_reserved >= trial.seconds_cap
+            or not Progress(trial, self.persist).can_advance()
+        ):
+            return False
+        cursor.caps = trial.caps
+        cursor.seconds_cap = trial.seconds_cap
+        return True
+
     def window_calls(self, limit):
         """Share remaining reservations across jobs without increasing the root cap."""
         remaining = self.remaining("llm_calls")
-        windows = 4 - self.cursor.jobs
+        windows = max(1, BASE_JOBS + 1 - self.cursor.jobs)
         if limit < 6 or remaining < 6:
             return limit
         return min(limit, max(5, (remaining + windows - 1) // windows))

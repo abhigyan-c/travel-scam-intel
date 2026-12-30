@@ -30,7 +30,7 @@ from app.models import (
 from app.models.hypothesis import HypothesisStatus
 from app.models.research_job import JobKind, JobStatus
 from app.research import ResearchLeaseLost, ResearchLimits, research_location
-from app.research_progress import Cursor, Progress
+from app.research_progress import BASE_JOBS, MAX_JOBS, Cursor, Progress
 
 LEASE_SECONDS = 90
 
@@ -366,6 +366,22 @@ async def _finish(ctx, identity, token, summary):
         if root_errors:
             summary = {**summary, "errors": [*summary.get("errors", []), *root_errors]}
         complete = bool(summary.get("complete"))
+        # Grant extra capacity and enqueue its owner in the same fenced transaction.
+        if (
+            cursor
+            and not complete
+            and summary.get("continuation_pending")
+            and summary.get("made_progress")
+            and summary.get("productive")
+            and "scheduler_limits" not in job.payload
+        ):
+            window = Progress(cursor, None)
+            if window.extend_if_productive(
+                limits_for(settings, "continuation"), summary.get("usage", {}).get("llm", [])
+            ):
+                summary["extension_granted"] = True
+                summary["continuation_possible"] = True
+                summary.pop("stop_reason", None)
         job.result = summary
         job.status = JobStatus.FAILED if summary["status"] == "failed" else JobStatus.SUCCEEDED
         job.error_code = "research_incomplete" if not complete else None
@@ -377,7 +393,10 @@ async def _finish(ctx, identity, token, summary):
             state.fresh_until = now + timedelta(seconds=settings.research_fresh_seconds)
         more = bool(
             cursor
-            and cursor.jobs < 3
+            and (
+                cursor.jobs < BASE_JOBS
+                or (cursor.jobs < MAX_JOBS and summary.get("extension_granted"))
+            )
             and cursor.seconds_reserved < cursor.seconds_cap
             and summary.get("continuation_pending")
             and summary.get("made_progress")
@@ -409,7 +428,7 @@ async def _finish(ctx, identity, token, summary):
             )
         if state.status != "researching" and not complete and cursor:
             # Persist known root policy exhaustion, not a guess from legacy stale.
-            if cursor.jobs >= 3 or any(
+            if cursor.jobs >= BASE_JOBS or any(
                 cursor.used.get(k, 0) >= cap for k, cap in cursor.caps.items()
             ):
                 summary = {**summary, "stop_reason": "resource_limit"}
@@ -579,6 +598,7 @@ async def run_location_job(ctx, job_id: str):
     try:
         if progress:
             summary["continuation_pending"] = progress.has_work()
+            summary["productive"] = progress.productive
             summary["continuation_possible"] = progress.can_advance()
             if progress.has_work() and not progress.can_advance():
                 summary["stop_reason"] = "resource_limit"

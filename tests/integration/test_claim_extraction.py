@@ -447,3 +447,40 @@ async def test_named_party_forces_hold_when_provider_marks_claim_non_sensitive(s
     assert stored.structured_data["publication_status"] == "held"
     assert stored.structured_data["sensitive"] is True
     assert stored.structured_data["hold_reasons"] == ["identified_party"]
+
+
+@pytest.mark.parametrize("valid", [True, False])
+async def test_web_policy_retries_legacy_rejection_once_and_preserves_hold(
+    session, document, valid
+):
+    client = client_with_claim()
+    invalid = ExtractedClaim.model_validate({**CASE["claim"], "location": "invented"})
+    rejected = Completion(data=ClaimBatch(claims=[invalid]), requests=1)
+    repaired = ExtractedClaim.model_validate(
+        {
+            **CASE["claim"],
+            "sensitive": False,
+            "entities": [],
+            "methods": [],
+            "approach": [],
+            "warning_signs": [],
+        }
+    )
+    client.complete.side_effect = [
+        rejected,
+        rejected,
+        Completion(data=ClaimBatch(claims=[repaired]), requests=1) if valid else rejected,
+    ]
+    decision = relevance(document)
+    baseline = await extract_document(session, document.id, decision, client)
+    assert not baseline.complete
+    for _ in range(2):
+        result = await extract_document(session, document.id, decision, client, web_research=True)
+        assert result.complete == valid
+    assert client.complete.await_count == 3
+    if valid:
+        stored = await session.get(Claim, result.claim_ids[0])
+        assert stored.structured_data["publication_status"] == "held"
+        assert "prior_attempt" in stored.structured_data["hold_reasons"]
+    else:
+        assert not result.claim_ids

@@ -730,3 +730,41 @@ async def test_repeated_crashes_exhaust_attempts_without_leaving_a_permanent_lea
         state = await session.get(LocationResearchState, identity)
         assert state.run_token is state.lease_expires_at is None
         assert state.next_retry_at is not None
+
+
+async def test_productive_run_earns_two_bounded_windows_without_more_searches(environment):
+    ctx, identity, claim = environment
+    ctx["settings"] = ctx["settings"].model_copy(update={"research_max_llm_calls": 4})
+    claim.sensitive = True
+    ctx["provider"].search.return_value.results = [
+        SearchResult(url=f"https://source{i}.org/article", position=i, query="Fiji scams")
+        for i in range(1, 21)
+    ]
+    first = await get_location_intelligence(ctx, identity)
+    assert first.in_progress
+    snapshots = []
+    for number in range(2, 6):
+        # Only extended work has an eligible observation.
+        claim.sensitive = number <= 3
+        result = await finish_enrichment(ctx, identity)
+        if number <= 3:
+            assert not result.hypotheses
+        snapshots.append(result.progress["continuation"])
+    # The cursor counts the queued successor as soon as the transaction commits.
+    assert [s["jobs"] for s in snapshots] == [3, 4, 5, 5]
+    assert not result.in_progress and not result.complete and result.hypotheses
+    final = snapshots[-1]
+    assert final["caps"]["queries"] == 3
+    assert ctx["provider"].search.await_count <= 3
+    assert 12 < final["used"]["llm_calls"] <= final["caps"]["llm_calls"] == 28
+    assert final["seconds_reserved"] <= final["seconds_cap"] <= 270
+    async with ctx["sessions"]() as session:
+        jobs = list(await session.scalars(select(ResearchJob).order_by(ResearchJob.created_at)))
+        assert len({j.report_run_id for j in jobs}) == 1
+        assert [j.result.get("extension_granted", False) for j in jobs] == [
+            False,
+            False,
+            True,
+            True,
+            False,
+        ]

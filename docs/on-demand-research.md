@@ -94,6 +94,28 @@ this is not a guaranteed end-to-end transport SLA. A hard timeout can interrupt 
 the partial result marks `usage_complete=false` rather than claiming zero provider usage.
 Successful stage checkpoints remain available even when no final claim list was returned.
 
+### Adaptive on-demand windows
+
+The initial allocation covers up to three jobs. A third or fourth job can earn one
+additional job if it finds new relevant passages or extracts new claims, uses a
+successful model call and still has work it can advance. Grant and enqueue occur
+in one transaction. Scheduled work cannot earn extensions. Cached failures remain
+partial, and an unproductive job cannot extend the run.
+
+Each extension adds at most 12 model calls, six fetches, three documents and
+45 seconds, subject to configured phase limits. A default refresh can grow from
+24 to 48 model calls across five jobs. A new destination starts with the combined
+initial and enrichment allowance of 36 calls and can reach 60. Total reserved time
+cannot exceed 270 seconds. Neither extension adds search queries. Every paid call
+still requires a reservation against the shared daily and monthly provider quotas.
+
+Discovery includes local news and police or travel advisories. Saved documents
+resume first, followed by untried hosts. Source selection does not grant independent
+corroboration. Web reviews constrain optional detail lists and preserve the claim,
+quote, geography and moderation checks. A unique quote can use its immediately
+attached location prefix or explicit scam heading. The stored source offsets
+identify that context separately from the original evidence quote.
+
 ## Durable delivery and recovery
 
 `ResearchJob(kind=location_research)` is the database outbox. Creation and the location

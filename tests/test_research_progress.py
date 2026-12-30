@@ -130,3 +130,34 @@ async def test_refresh_spreads_calls_and_reserves_final_comparison():
     assert progress.candidate_can_advance({"summary": {"claim_ids": ["c"]}})
     assert await progress.charge("llm_calls")
     assert not await progress.charge("llm_calls")
+
+
+def test_prioritize_untried_hosts_across_jobs_after_saved_documents():
+    value = cursor()
+    progress = Progress(value, AsyncMock())
+    progress.add(
+        [
+            SearchResult(url=f"https://{host}/{i}", query="q", position=i)
+            for i, host in enumerate(["example.org", "www.example.org", "new.org"], 1)
+        ]
+    )
+    first = next(iter(value.candidates.values()))
+    first.update(attempts=1, done=True)
+    assert [r.position for r in progress.pending()] == [3, 2]
+    first.update(done=False, document_id="saved")
+    assert [r.position for r in progress.pending()] == [1, 3, 2]
+
+
+def test_no_extensions_for_denied_quota_or_no_runnable_work():
+    from app.research import ResearchLimits
+
+    value = cursor(jobs=3, plan=["q"])
+    progress = Progress(value, AsyncMock())
+    before = value.model_dump()
+    assert not progress.extend_if_productive(
+        ResearchLimits(), [{"requests": 1}, {"error": "provider_budget_exhausted"}]
+    )
+    assert not progress.extend_if_productive(ResearchLimits(), [{"requests": 0}])
+    assert value.model_dump() == before
+    value.plan = []
+    assert not progress.extend_if_productive(ResearchLimits(), [{"requests": 1}])

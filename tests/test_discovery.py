@@ -30,7 +30,7 @@ def test_queries_are_deterministic_and_bounded():
     assert generate_queries("  Bangkok  ")[0] == "Bangkok tourist scams"
     assert generate_queries("Bangkok")[1:3] == [
         "Bangkok common scams travel blog",
-        "Bangkok tourist traps travel blog",
+        "Bangkok tourist scams police travel advisory",
     ]
     assert generate_queries("Fiji")[-1] == "Fiji scams Reddit"
     assert len(generate_queries("Fiji")) == 6

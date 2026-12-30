@@ -22,13 +22,19 @@ SEED_LOCATIONS = (
     ("Phuket Province", "Thailand", "TH", LocationType.AREA),
     ("Portugal", None, "PT", LocationType.COUNTRY),
     ("Lisbon", "Portugal", "PT", LocationType.CITY),
+    ("Lisbon Airport", "Lisbon", "PT", LocationType.POINT_OF_INTEREST),
     ("Fiji", None, "FJ", LocationType.COUNTRY),
     ("Nadi", "Fiji", "FJ", LocationType.CITY),
     ("Suva", "Fiji", "FJ", LocationType.CITY),
 )
 
 
-SEED_ALIASES = (("BKK", "Bangkok"), ("Lisboa", "Lisbon"))
+SEED_ALIASES = (
+    ("BKK", "Bangkok"),
+    ("Lisboa", "Lisbon"),
+    ("Lisbon Airport (LIS)", "Lisbon Airport"),
+    ("Humberto Delgado Airport", "Lisbon Airport"),
+)
 DESTINATIONS = Path(__file__).with_name("destinations.csv")
 
 

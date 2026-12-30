@@ -237,6 +237,9 @@ async def test_catalogue_resolution(session):
         result = await resolve_location(session, name, country_code="PT", location_type="city")
         assert result.status == "resolved"
         assert [node.name for node in result.hierarchy] == ["Portugal", "Lisbon"]
+    for name in ("Lisbon Airport (LIS)", "Humberto Delgado Airport"):
+        result = await resolve_location(session, name, country_code="PT")
+        assert [node.name for node in result.hierarchy] == ["Portugal", "Lisbon", "Lisbon Airport"]
     for name in ("Lisbon", "Unknown city", "Unknown city, Thailand"):
         result = await resolve_location(session, name, country_code="TH", location_type="city")
         assert result.status == "unresolved"

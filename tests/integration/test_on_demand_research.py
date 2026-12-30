@@ -118,6 +118,15 @@ async def environment():
                     ),
                     requests=1,
                 )
+            if kwargs["schema"].__name__ == "PairedWebClaims":
+                import json
+
+                from app.extraction import source_excerpts
+
+                quote = source_excerpts(json.loads(kwargs["user"])["first"])[0]
+                first = {**claim.model_dump(), "evidence_quote": quote}
+                data = kwargs["schema"](first={"claims": [first]}, second={"claims": []})
+                return Completion(data=data, requests=1)
             return Completion(data=ClaimBatch(claims=[claim]), requests=1)
 
         llm.complete.side_effect = complete
@@ -238,17 +247,21 @@ async def test_cancelled_extraction_keeps_completed_empty_passages_and_advances_
         "ContentType": "text/plain",
     }
     entered = asyncio.Event()
-    extractions = 0
+    extractions = pairs = 0
 
     async def complete(**kwargs):
-        nonlocal extractions
+        nonlocal extractions, pairs
         if kwargs["schema"] is Relevance:
             return Completion(
                 data=Relevance(relevant=True, category="fare", confidence=0.9, reason="Report"),
                 requests=1,
             )
         extractions += 1
-        if extractions == 4:  # First empty is audited/committed; interrupt the next audit.
+        if kwargs["schema"].__name__ == "PairedWebClaims":
+            pairs += 1
+            data = kwargs["schema"](first={"claims": []}, second={"claims": []})
+            return Completion(data=data, requests=1)
+        if extractions == 3:  # First empty is audited/committed; interrupt the next audit.
             entered.set()
             await asyncio.Event().wait()
         return Completion(data=ClaimBatch(claims=[]), requests=1)
@@ -269,8 +282,9 @@ async def test_cancelled_extraction_keeps_completed_empty_passages_and_advances_
     await run_location_job(ctx, str(first.active_job_id))
     final = await finish_enrichment(ctx, identity)
     assert final.complete and not final.hypotheses
-    assert extractions == 2 * passage_count + 1
-    assert ctx["llm"].complete.await_count == 3 * passage_count + 1
+    assert pairs > 0
+    assert extractions == 2 * passage_count + 1 - pairs
+    assert ctx["llm"].complete.await_count == 3 * passage_count + 1 - pairs
     assert ctx["fetcher"].fetch.await_count == ctx["storage"].get_object.call_count == 1
     async with ctx["sessions"]() as session:
         assert (
@@ -496,6 +510,8 @@ async def test_sensitive_claim_is_retained_for_review_and_not_published(environm
         assert await session.scalar(select(func.count()).select_from(Hypothesis)) == 0
         resolution = await session.scalar(select(HypothesisResolution))
         assert resolution.needs_review
+        stored = await session.scalar(select(Claim))
+        assert stored.structured_data["hold_reasons"] == ["model_sensitive"]
 
 
 async def test_populated_location_accepts_ordinary_low_confidence_new_candidate(environment):

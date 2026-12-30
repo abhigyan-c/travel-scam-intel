@@ -55,7 +55,9 @@ async def test_batch_counts_once_and_checks_each_passage_independently():
     client.passage = SECOND
     second = await extract_passage(SECOND, client)
     assert first.data.claims[0].location == "Lisbon"
-    assert second.error == "invalid_grounding"
+    assert second.error is None and second.data.claims[0].location is None
+    assert second.data.claims[0].evidence_quote == SECOND.text
+    assert client.discarded == {SECOND.start: ["location"]}
     assert first.requests + second.requests == 1
     assert first.usage == {"total_tokens": 777} and not second.usage
     delegate.complete.assert_awaited_once()
@@ -96,3 +98,35 @@ async def test_web_review_limits_optional_fields_without_loosening_the_quote():
     for changes in [{"methods": ["invented"]}, {"evidence_quote": SECOND.text}]:
         with pytest.raises(ValidationError):
             schema(claims=[{**valid, **changes}])
+
+
+async def test_web_mechanism_survives_optional_errors_but_not_an_unsupported_identity():
+    from app.extraction import ClaimBatch, ExtractedClaim
+
+    delegate = AsyncMock()
+    client = WebExtraction(delegate, {})
+    client.passage = FIRST
+    raw = claim(FIRST, "Lis")
+    raw.update(methods=["demanded", "imaginary"], occurred_at="2020-01-01T00:00:00Z")
+    for names in ([], ["Unknown Company"]):
+        extracted = ExtractedClaim.model_validate({**raw, "entities": names})
+        delegate.complete.return_value = Completion(data=ClaimBatch(claims=[extracted]), requests=1)
+        result = await extract_passage(FIRST, client)
+        if names:
+            assert result.error == "invalid_grounding" and result.preserve_hold
+        else:
+            retained = result.data.claims[0]
+            assert retained.location is None and retained.occurred_at is None
+            assert retained.claim == raw["claim"] and retained.methods == ["demanded"]
+            assert client.discarded[0] == ["location", "methods", "occurred_at"]
+
+
+def test_occurrence_enrichment_requires_grounded_time():
+    from app.extraction import ClaimBatch, ExtractedClaim
+    from app.web_extraction import enrich_claims
+
+    when = "2026-04-22T08:00:00Z"
+    p = passage(0, FIRST.text + " Reported occurrence: " + when)
+    raw = ExtractedClaim.model_validate({**claim(p, "Lisbon"), "occurred_at": when})
+    batch, dropped = enrich_claims(ClaimBatch(claims=[raw]), p)
+    assert batch.claims[0].occurred_at == when and not dropped

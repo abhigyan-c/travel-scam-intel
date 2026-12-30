@@ -732,7 +732,8 @@ async def test_repeated_crashes_exhaust_attempts_without_leaving_a_permanent_lea
         assert state.next_retry_at is not None
 
 
-async def test_productive_run_earns_two_bounded_windows_without_more_searches(environment):
+@pytest.mark.parametrize("eligible", [False, True])
+async def test_extensions_require_useful_work_without_more_searches(environment, eligible):
     ctx, identity, claim = environment
     ctx["settings"] = ctx["settings"].model_copy(update={"research_max_llm_calls": 4})
     claim.sensitive = True
@@ -743,16 +744,22 @@ async def test_productive_run_earns_two_bounded_windows_without_more_searches(en
     first = await get_location_intelligence(ctx, identity)
     assert first.in_progress
     snapshots = []
-    for number in range(2, 6):
+    for number in range(2, 6 if eligible else 5):
         # Only extended work has an eligible observation.
-        claim.sensitive = number <= 3
+        claim.sensitive = number <= 3 or not eligible
         result = await finish_enrichment(ctx, identity)
         if number <= 3:
             assert not result.hypotheses
         snapshots.append(result.progress["continuation"])
     # The cursor counts the queued successor as soon as the transaction commits.
+    assert not result.in_progress and not result.complete
+    if not eligible:
+        assert not result.hypotheses
+        assert [s["jobs"] for s in snapshots] == [3, 4, 4]
+        assert snapshots[-1]["caps"]["llm_calls"] == 20
+        return
+    assert result.hypotheses
     assert [s["jobs"] for s in snapshots] == [3, 4, 5, 5]
-    assert not result.in_progress and not result.complete and result.hypotheses
     final = snapshots[-1]
     assert final["caps"]["queries"] == 3
     assert ctx["provider"].search.await_count <= 3
@@ -768,3 +775,18 @@ async def test_productive_run_earns_two_bounded_windows_without_more_searches(en
             True,
             False,
         ]
+
+
+async def test_refresh_uses_a_fixed_topic_without_sending_claim_or_source(environment):
+    ctx, identity, _ = environment
+    await get_location_intelligence(ctx, identity)
+    await finish_enrichment(ctx, identity)
+    async with ctx["sessions"]() as session, session.begin():
+        state = await session.get(LocationResearchState, identity)
+        state.fresh_until = datetime.now(UTC) - timedelta(seconds=1)
+    ctx["provider"].search.reset_mock()
+    refresh = await get_location_intelligence(ctx, identity)
+    await run_location_job(ctx, str(refresh.active_job_id))
+    queries = [c.args[0] for c in ctx["provider"].search.await_args_list]
+    assert len(queries) == 2
+    assert "Fiji taxi scams traveler reports" in queries

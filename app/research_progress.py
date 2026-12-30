@@ -8,6 +8,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.acquisition import AcquisitionPolicy, dedup_key, diversify, host_key
+from app.db.corroboration import matches
 from app.discovery import SearchResponse, SearchResult, SearchUsage, search_order, usable_url
 from app.integrations.fetch import FetchError
 
@@ -26,7 +27,7 @@ def versions():
     from app.relevance import PROMPT_VERSION as relevance
 
     return dict(
-        allocation="pipeline-v2",
+        allocation="pipeline-v3",
         discovery=DISCOVERY_VERSION,
         acquisition=POLICY_VERSION,
         processing=PROCESSING_VERSION,
@@ -90,6 +91,11 @@ class Progress:
         self.start_used = dict(cursor.used)
         self.seen_queries = set()
         self.productive = False
+        self.new_locations = set()
+        self.resolved = set()
+        self.published = set()
+        self.topic_hint = None
+        self.supporting_hosts = set()
 
     async def save(self, session=None):
         async with self.lock:
@@ -172,11 +178,20 @@ class Progress:
             if i.get("attempts") or i.get("document_id")
         }
 
+        def priority(result):
+            host = host_key(result.url)
+            if not self.topic_hint:
+                return 0
+            if any(host == h or host.endswith("." + h) for h in self.supporting_hosts):
+                return 2
+            return 0 if matches(self.topic_hint, (result.title or "")[:500]) else 1
+
         def ranked(values, *, fresh=False):
             return diversify(
                 sorted(
                     (SearchResult.model_validate(item["source"]) for item in values),
                     key=lambda r: (
+                        priority(r) if fresh else 0,
                         fresh and host_key(r.url) in visited,
                         *search_order(
                             location,

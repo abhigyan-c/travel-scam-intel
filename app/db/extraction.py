@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.documents import get_document
+from app.db.web_geography import expand_landmarks
 from app.extraction import PROMPT_VERSION, extract_passage
 from app.integrations.sarvam import MODEL, Sarvam
 from app.models import Claim, ClaimExtraction, Document
@@ -366,7 +367,16 @@ async def extract_document(
                                     "extraction": {
                                         "model": MODEL,
                                         "prompt_version": PROMPT_VERSION,
-                                        **({"web_policy": WEB_POLICY} if web else {}),
+                                        **(
+                                            {
+                                                "web_policy": WEB_POLICY,
+                                                "discarded_optional_fields": web.discarded.get(
+                                                    passage.start, []
+                                                ),
+                                            }
+                                            if web
+                                            else {}
+                                        ),
                                         "relevance_prompt_version": relevance.prompt_version,
                                         "clean_text_hash": text_hash,
                                         "passage_start": passage.start,
@@ -381,6 +391,8 @@ async def extract_document(
                 run = await session.scalar(select(ClaimExtraction).where(*criteria))
         else:
             attempts.append({"passage_start": passage.start, "cached": True, "requests": 0})
+        if web and run.claim_count == 1:
+            await expand_landmarks(session, run, source_text)
         stored = await session.scalars(
             select(Claim.id).where(Claim.extraction_id == run.id).order_by(Claim.claim_index)
         )

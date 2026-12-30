@@ -82,3 +82,17 @@ async def test_single_fallback_after_truncated_pair_uses_same_client():
     assert (await extract_passage(FIRST, client)).error == "pipeline_headroom"
     assert delegate.complete.await_count == 2
     assert not client.saved
+
+
+async def test_web_review_limits_optional_fields_without_loosening_the_quote():
+    delegate = AsyncMock()
+    delegate.complete.return_value = Completion(error="pipeline_headroom")
+    client = WebExtraction(delegate, {})
+    client.passage = FIRST
+    await extract_passage(FIRST, client, review_empty=True)
+    schema = delegate.complete.await_args.kwargs["schema"]
+    valid = claim(FIRST, "Lisbon")
+    assert schema(claims=[valid]).claims[0].location == "Lisbon"
+    for changes in [{"methods": ["invented"]}, {"evidence_quote": SECOND.text}]:
+        with pytest.raises(ValidationError):
+            schema(claims=[{**valid, **changes}])

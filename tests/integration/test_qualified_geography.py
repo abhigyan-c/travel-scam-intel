@@ -345,3 +345,47 @@ async def test_recover_web_place_only_from_grounded_prefix(session, quote, expec
         assert claim.location_id == (await place(session, expected)).id
     else:
         assert claim.location_id is None
+
+
+@pytest.mark.parametrize(
+    ("prefix", "place_name", "method"),
+    [
+        ("Travel guide. In Lisbon, ", "Lisbon", "sentence_prefix"),
+        ("Travel guide\nTaxi scams at Lisbon Airport\n", "Lisbon Airport", "section_heading"),
+        ("Scams in Lisbon\nSomewhere else\n", None, None),
+        ("Scams in Bangkok\n", None, None),
+        ("Lisbon travel information\n", None, None),
+        ("Scams in Lisbon\n\n", None, None),
+    ],
+)
+async def test_adjacent_geography_is_exact_and_preserves_held_quote(
+    session, prefix, place_name, method
+):
+    from app.db.web_geography import recover_place
+
+    parent = await place(session, "Lisbon")
+    quote = "A driver demanded double the agreed fare."
+    claim, doc = await quoted_claim(session, None, quote=quote)
+    doc.clean_text = prefix + quote
+    doc.clean_text_hash = hashlib.sha256(doc.clean_text.encode()).hexdigest()
+    claim.structured_data = {
+        **claim.structured_data,
+        "extraction": {
+            "quote_start": len(prefix),
+            "quote_end": len(doc.clean_text),
+            "clean_text_hash": doc.clean_text_hash,
+        },
+    }
+    await session.flush()
+    original = await resolve_claim(session, claim.id, parent_id=parent.id)
+    result = await recover_place(session, claim.id, parent.id, original)
+    assert result.text == place_name
+    assert claim.structured_data["evidence_quote"] == quote
+    assert claim.structured_data["publication_status"] == "held"
+    if place_name:
+        span = claim.structured_data["location_source"]
+        assert span["method"] == method
+        assert doc.clean_text[span["start"] : span["end"]] == place_name
+        assert span["end"] <= len(prefix)
+    else:
+        assert claim.location_id is None

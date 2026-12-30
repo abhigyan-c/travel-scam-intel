@@ -437,6 +437,10 @@ async def research_location(
                 await session.flush()
                 if checkpoint is not None:
                     await checkpoint(session)
+        if progress:
+            previous = {p.start for p in prior.relevant_passages} if prior else set()
+            if any(p.start not in previous for p in decision.relevant_passages):
+                progress.productive = True
         row["relevance_complete"] = decision.complete
         row["relevance_passages"] = len(decision.assessments)
         row["relevance_errors"] = [
@@ -466,6 +470,14 @@ async def research_location(
         )
         if extraction is None:
             continue
+        if (
+            progress
+            and set(map(str, extraction.claim_ids)).difference(
+                item.get("summary", {}).get("claim_ids", [])
+            )
+            and any(not a.get("cached") and not a.get("error") for a in extraction.attempts)
+        ):
+            progress.productive = True
         row["extraction_complete"] = extraction.complete
         row["extraction_attempts"] = extraction.attempts
         row["claim_ids"] = [str(identity) for identity in extraction.claim_ids]
@@ -529,12 +541,19 @@ async def research_location(
         row["resolutions"] = resolutions
         if progress:
             item.update(summary=row, errors=errors[error_start:], done=not errors[error_start:])
+            # Cached failed audits still make the report partial. Once every relevant
+            # passage has a durable outcome, don't spend another window reopening it.
+            settled = extraction.complete or (
+                len(extraction.attempts) == len(decision.relevant_passages)
+                and all(a.get("cached") for a in extraction.attempts)
+            )
             if (
                 decision.complete
-                and extraction.complete
+                and settled
                 and errors[error_start:]
                 and all(
                     e["code"] in {"review_required", "claim_not_public", "unresolved_location"}
+                    or (e["stage"] == "extraction" and e["code"] == "incomplete")
                     for e in errors[error_start:]
                 )
             ):

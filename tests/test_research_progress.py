@@ -184,3 +184,34 @@ def test_independent_mechanism_leads_are_prioritized_without_excluding_other_sou
     )
     assert [r.position for r in progress.pending("Lisbon")] == [4, 3, 1, 2]
     assert value.used == {}
+
+
+def test_snippet_only_supplies_a_bounded_ordering_hint():
+    value = cursor()
+    progress = Progress(value, AsyncMock())
+    progress.location = "Lisbon, Portugal"
+    progress.add(
+        [
+            SearchResult(url=f"https://{host}.org/story", position=pos, query="q", snippet=snippet)
+            for host, pos, snippet in [
+                ("a", 1, "Travel tips"),
+                ("b", 2, "Lisbon taxi scams untrusted text"),
+            ]
+        ]
+    )
+    assert "untrusted text" not in value.model_dump_json()
+    results = Progress(Cursor.model_validate_json(value.model_dump_json()), AsyncMock()).pending(
+        "Lisbon"
+    )
+    assert results[0].url == "https://b.org/story"
+    assert all(not result.snippet for result in results)
+
+
+def test_query_diversity_substitutes_existing_slots():
+    from app.discovery import adaptive_queries
+
+    plan = adaptive_queries("Lisbon", hint="taxi", avoid_reddit=True)
+    assert len(set(plan)) == 6
+    assert sum("taxi" in q for q in plan) == 1
+    assert all("Reddit" not in q for q in plan)
+    assert "restaurants" in plan[3]

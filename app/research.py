@@ -7,8 +7,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from app.acquisition import AcquisitionPolicy, CandidateFetcher
+from app.acquisition import AcquisitionPolicy, CandidateFetcher, host_key
 from app.core.config import Settings
+from app.db.acquisition import cooling_hosts, historical_document, record
 from app.db.catalogue import resolve_claim, resolve_location
 from app.db.document_geography import classify_document
 from app.db.documents import get_document
@@ -17,7 +18,13 @@ from app.db.ingestion import ingest_url
 from app.db.processing import process_document
 from app.db.session import create_database_engine
 from app.db.web_geography import recover_place
-from app.discovery import DISCOVERY_VERSION, DiscoveryResponse, discover, generate_queries
+from app.discovery import (
+    DISCOVERY_VERSION,
+    DiscoveryResponse,
+    adaptive_queries,
+    discover,
+    generate_queries,
+)
 from app.integrations.fetch import FETCH_ERROR_CODES, Fetcher, FetchError
 from app.integrations.sarvam import MODEL, Completion
 from app.integrations.serper import Serper
@@ -180,6 +187,13 @@ async def research_location(
     if discovery.status in {"failed", "partial"}:
         errors.append({"stage": "discovery", "code": discovery.status})
 
+    cooling = set()
+
+    async def track(host, outcome):
+        acquisition.metric(host, outcome)
+        if await record(session, host, outcome):
+            cooling.add(host)
+
     async def stage(name, url, operation, *, durable=False):
         started = asyncio.get_running_loop().time()
         diagnostics["active_stage"] = name
@@ -211,6 +225,15 @@ async def research_location(
             elif isinstance(exc, FetchError) and str(exc) in FETCH_ERROR_CODES:
                 code = str(exc)
                 acquisition.failure(url, exc)
+                host = exc.host.casefold().removeprefix("www.") if exc.host else host_key(url)
+                outcome = (
+                    "denied"
+                    if exc.status in {401, 403}
+                    else "rate_limited"
+                    if exc.status == 429
+                    else "failed"
+                )
+                await track(host, outcome)
             error = {"stage": name, "url": url, "code": code}
             if isinstance(exc, FetchError) and type(exc.status) is int and 100 <= exc.status <= 599:
                 error["http_status"] = exc.status
@@ -228,22 +251,39 @@ async def research_location(
     fetched, eligible = 0, 0
     limited = discovery.truncated
     if progress:
-        plan = generate_queries(location, topic=topic)
-        if progress.topic_hint and not topic:
-            # Spend an existing slot. Keep the plan stable across resumed jobs.
-            plan[1] = f"{location} {progress.topic_hint} scams traveler reports"
+        progress.location = location
+        plan = progress.cursor.plan or adaptive_queries(
+            location,
+            topic=topic,
+            hint=progress.topic_hint,
+            avoid_reddit=bool(await cooling_hosts(session, {"reddit.com"})),
+        )
         progress.reconcile(
             {"location_id": str(target_id), "location": location, "topic": topic},
-            progress.cursor.plan or plan,
+            plan,
+        )
+
+    async def ordered(results):
+        # Stable partition puts replacements ahead of inaccessible URLs. A saved
+        # document can finish downstream work even during an HTTP cooldown.
+        cooling.update(await cooling_hosts(session, {host_key(r.url) for r in results}))
+        return sorted(
+            results,
+            key=lambda r: (
+                host_key(r.url) in cooling
+                and not (
+                    progress and progress.cursor.candidates[candidate_key(r.url)].get("document_id")
+                )
+            ),
         )
 
     async def candidates():
         nonlocal discovery, limited
         if not progress:
-            for candidate in discovery.results:
+            for candidate in await ordered(discovery.results):
                 yield candidate
             return
-        for candidate in progress.pending(location):
+        for candidate in await ordered(progress.pending(location)):
             yield candidate
         # Resume existing work before buying any additional discovery.
         if progress.pending(location) or asyncio.get_running_loop().time() >= deadline:
@@ -269,7 +309,7 @@ async def research_location(
             limited |= discovery.truncated
             if discovery.status in {"partial", "failed"}:
                 errors.append({"stage": "discovery", "code": discovery.status})
-            for candidate in progress.pending(location):
+            for candidate in await ordered(progress.pending(location)):
                 yield candidate
 
     examined = 0
@@ -295,14 +335,13 @@ async def research_location(
             if budget.available() < minimum:
                 limited = True
                 continue
-        if not acquisition.allow(candidate.url):
-            if progress:
-                item.update(
-                    terminal=True, errors=[{"stage": "acquisition", "code": "host_deferred"}]
-                )
-                await progress.save()
-            continue
+        host = host_key(candidate.url)
         error_start = len(errors)
+        saved = bool(item.get("document_id"))
+        skip = not saved and not acquisition.allow(candidate.url, cooling=host in cooling)
+        if skip:
+            acquisition.metric(host, "deferred")
+            errors.append({"stage": "acquisition", "code": "host_deferred", "url": candidate.url})
         document = None
         if item.get("document_id"):
             document = await get_document(session, UUID(item["document_id"]))
@@ -312,7 +351,7 @@ async def research_location(
                 or candidate_key(document.source.canonical_url) != candidate_key(candidate.url)
             ):
                 raise ValueError("continuation_document_changed")
-        if document is None:
+        if document is None and not skip:
             fetched += 1
 
             async def ingest_candidate(candidate=candidate, item=item):
@@ -332,15 +371,41 @@ async def research_location(
                 candidate.url,
                 ingest_candidate,
             )
+        if document is None and (
+            skip
+            or any(
+                e.get("http_status") in {403, 429, 500, 502, 503, 504}
+                or e["code"] in {"fetch_timeout", "fetch_failed", "acquisition_timeout"}
+                for e in errors[error_start:]
+            )
+        ):
+            document = await historical_document(session, candidate.url)
+            if document is not None:
+                acquisition.metric(host, "historical")
+                item.update(
+                    document_id=str(document.id),
+                    content_hash=document.content_hash,
+                    historical_at=document.retrieved_at.isoformat(),
+                )
+                item.pop("fetched_at", None)
         if document is None:
             if progress:
                 item["errors"] = errors[error_start:]
-                item["terminal"] = item.get("attempts", 0) >= 2
+                item["terminal"] = (
+                    skip
+                    or item.get("attempts", 0) >= 2
+                    or any(e.get("http_status") in {401, 403, 429} for e in errors[error_start:])
+                )
                 progress.remember_policy(acquisition)
                 await progress.save()
             continue
         document_id = document.id
         row = {"document_id": str(document_id), "url": candidate.url, "claim_ids": []}
+        if item.get("historical_at"):
+            row["historical_at"] = item["historical_at"]
+            errors.append(
+                {"stage": "acquisition", "code": "historical_reuse", "url": candidate.url}
+            )
         documents.append(row)
         processing = document.document_metadata.get("processing", {})
         reusable = (
@@ -359,7 +424,12 @@ async def research_location(
         if document is None:
             continue
         processing = document.document_metadata.get("processing", {})
-        acquisition.processed(document.url or candidate.url, processing.get("outcome"))
+        if not saved and not item.get("historical_at"):
+            final_host = host_key(document.url or candidate.url)
+            acquisition.processed(document.url or candidate.url, processing.get("outcome"))
+            outcome = processing.get("outcome")
+            metric = outcome if outcome in {"ready", "empty"} else "failed"
+            await track(final_host, metric)
         row["processing"] = processing.get("outcome")
         if document.processing_status == DocumentStatus.FAILED:
             errors.append(
@@ -567,7 +637,10 @@ async def research_location(
                             errors.append({"stage": "embedding", "code": embedded["error"]})
         row["resolutions"] = resolutions
         if progress:
-            item.update(summary=row, errors=errors[error_start:], done=not errors[error_start:])
+            issues = errors[error_start:]
+            if item.get("historical_at"):
+                issues = [e for e in issues if e["stage"] not in {"acquisition", "ingestion"}]
+            item.update(summary=row, errors=errors[error_start:], done=not issues)
             # Cached failed audits still make the report partial. Once every relevant
             # passage has a durable outcome, don't spend another window reopening it.
             settled = extraction.complete or (
@@ -577,11 +650,11 @@ async def research_location(
             if (
                 decision.complete
                 and settled
-                and errors[error_start:]
+                and issues
                 and all(
                     e["code"] in {"review_required", "claim_not_public", "unresolved_location"}
                     or (e["stage"] == "extraction" and e["code"] == "incomplete")
-                    for e in errors[error_start:]
+                    for e in issues
                 )
             ):
                 item["terminal"] = True

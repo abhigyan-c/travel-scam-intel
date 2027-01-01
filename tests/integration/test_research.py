@@ -290,3 +290,77 @@ async def test_only_unsupported_discovery_results_are_not_successful_empty(sessi
     assert not result.complete and result.message != "Nothing was found."
     deps["fetcher"].fetch.assert_not_called()
     deps["llm"].complete.assert_not_called()
+
+
+async def test_cooling_host_replaced_before_fetch_budget_is_spent(session, boundaries):
+    from app.db.acquisition import cooling_hosts, record
+
+    deps, url = boundaries
+    host = "denied.example.org"
+    await record(session, host, "denied")
+    assert not await cooling_hosts(session, {host})
+    await record(session, host, "denied")
+    assert await cooling_hosts(session, {host}) == {host}
+    response = deps["provider"].search.return_value
+    response.results.insert(
+        0,
+        SearchResult(
+            url=f"https://{host}/scams", title="Bangkok taxi scams", position=1, query="q"
+        ),
+    )
+    await research_location(session, "Bangkok", **deps, limits=limits(fetches=1))
+    deps["fetcher"].fetch.assert_awaited_once_with(url)
+    await record(session, host, "ready")
+    assert not await cooling_hosts(session, {host})
+
+
+async def test_historical_fallback_never_refreshes_or_refunds(session, boundaries):
+    from app.research_progress import Cursor, Progress, candidate_key
+
+    deps, url = boundaries
+    original = await research_location(session, "Bangkok", **deps, limits=limits())
+    assert original.claim_ids
+    deps["fetcher"].fetch.side_effect = FetchError("http_status", status=403)
+    for attempts in (1, 1, 0):
+        cursor = Cursor(
+            caps=dict(queries=1, fetches=1, documents=1, llm_calls=4),
+            seconds_cap=30,
+        )
+        result = await research_location(
+            session,
+            "Bangkok",
+            **deps,
+            limits=limits(),
+            progress=Progress(cursor, AsyncMock()),
+            checkpoint=AsyncMock(),
+        )
+        assert result.claim_ids == original.claim_ids
+        assert not result.complete
+        assert result.documents[0]["historical_at"]
+        item = cursor.candidates[candidate_key(url)]
+        assert "fetched_at" not in item
+        assert cursor.used.get("fetches", 0) == attempts
+        assert cursor.used["documents"] == 1 and cursor.used["queries"] == 1
+    assert deps["fetcher"].fetch.await_count == 3
+
+
+async def test_throttle_expires_and_older_denials_do_not_extend_streak(session):
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from app.db.acquisition import cooling_hosts, record
+    from app.models.source import AcquisitionHost
+
+    host = "cooldown.example.org"
+    assert await record(session, host, "rate_limited")
+    assert await cooling_hosts(session, {host}) == {host}
+    past = datetime.now(UTC) - timedelta(days=2)
+    await session.execute(
+        update(AcquisitionHost)
+        .where(AcquisitionHost.host == host)
+        .values(retry_after=past, last_attempt=past, streak=1)
+    )
+    assert not await cooling_hosts(session, {host})
+    assert not await record(session, host, "denied")
+    assert await record(session, host, "empty")

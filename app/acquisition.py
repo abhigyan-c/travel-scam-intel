@@ -6,7 +6,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from app.integrations.fetch import FetchError
 
-POLICY_VERSION = "acquisition-v1"
+POLICY_VERSION = "acquisition-v2"
 TRACKING_KEYS = {
     "utm_source",
     "utm_medium",
@@ -54,9 +54,13 @@ class AcquisitionPolicy:
         self.transient, self.empty, self.denied = Counter(), Counter(), Counter()
         self.diagnostics = {"version": POLICY_VERSION, "host_attempts": {}, "deferred": {}}
 
-    def allow(self, url):
+    def metric(self, host, outcome):
+        counts = self.diagnostics.setdefault("outcomes", {}).setdefault(host, {})
+        counts[outcome] = counts.get(outcome, 0) + 1
+
+    def allow(self, url, *, cooling=False):
         host = host_key(url)
-        reason = self.blocked.get(host)
+        reason = self.blocked.get(host) or ("shared_cooldown" if cooling else None)
         if reason:
             counts = self.diagnostics["deferred"]
             counts[reason] = counts.get(reason, 0) + 1

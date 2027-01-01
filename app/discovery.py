@@ -11,7 +11,7 @@ from app.acquisition import dedup_key, diversify
 from app.db.ingestion import DiscoveryResult
 from app.research_priority import evidence_priority
 
-DISCOVERY_VERSION = "discovery-v4"
+DISCOVERY_VERSION = "discovery-v5"
 
 
 class SearchResult(DiscoveryResult):
@@ -86,6 +86,17 @@ def generate_queries(location: str, *, topic: str | None = None) -> list[str]:
             "scams Reddit",
         )
     ]
+
+
+def adaptive_queries(location, *, topic=None, hint=None, avoid_reddit=False):
+    plan = generate_queries(location, topic=topic)
+    if hint and not topic:
+        plan[1] = f"{location} {hint} scams traveler reports"
+        # Corroboration already has a slot. Leave room for unrelated mechanisms.
+        plan[3] = f"{location} tourist scams restaurants tickets street vendors"
+    if avoid_reddit:
+        plan[-1] = f"{location} {topic or 'tourist scams'} firsthand experiences travel blogs"
+    return plan
 
 
 def usable_url(url: str) -> bool:

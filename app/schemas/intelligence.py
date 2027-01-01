@@ -93,6 +93,8 @@ class PublicEvidence(Contract):
     source_url: str | None = None
     claim: str | None = None
     excerpt: str | None = None
+    geographic_confidence: Literal["high", "moderate", "unknown"] = "unknown"
+    geographic_attribution: Literal["direct", "contextual", "unknown"] = "unknown"
     published_at: datetime | None = None
     occurred_at: datetime | None = None
     source_quality: float | None = None

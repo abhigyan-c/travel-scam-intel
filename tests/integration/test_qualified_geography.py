@@ -431,3 +431,58 @@ async def test_document_scope_is_grounded_and_topic_specific(session, context, e
         assert claim.structured_data["publication_status"] == "held"
     else:
         assert claim.location_id is None
+
+
+@pytest.mark.parametrize(
+    ("prefix", "expected", "reason"),
+    [
+        ("Lisbon airport taxi scams: avoiding overcharges\nTravel tips.\n", "Lisbon Airport", None),
+        (
+            "Visiting the city\nLisbon safety tips\nLisbon visitors should be alert.\n",
+            "Lisbon",
+            None,
+        ),
+        ("Taxi scams in Lisbon and Porto\nTravel tips.\n", None, "ambiguous_heading"),
+        ("Taxi scams in Lisbon\nPorto is another example.\n", None, "conflicting_scope"),
+        ("Ticket scams in Lisbon\nTravel tips.\n", None, "topic_mismatch"),
+        ("Taxi scams in Bangkok\nTravel tips.\n", None, "outside_requested_hierarchy"),
+        ("Travel tips.\n", None, "no_scope_heading"),
+        ("Lisbon safety tips\nScams in Lisbon\nMore advice.\n", "Lisbon", None),
+        ("Lisbon taxi scams\nTourists in Lisbon should check fares.\n", "Lisbon", None),
+        ("Lisbon taxi scams\nTourists in Othercity should check fares.\n", None, "scope_shift"),
+    ],
+)
+async def test_preclassified_document_scope(session, prefix, expected, reason):
+    from app.db.document_geography import classify_document
+    from app.db.web_geography import recover_place
+
+    parent = await place(session, "Lisbon")
+    quote = "The taxi driver leaves the meter off and demands an inflated fare."
+    claim, doc = await quoted_claim(session, None, quote=quote)
+    doc.clean_text = prefix + quote
+    doc.clean_text_hash = hashlib.sha256(doc.clean_text.encode()).hexdigest()
+    claim.structured_data = {
+        **claim.structured_data,
+        "extraction": {
+            "quote_start": len(prefix),
+            "quote_end": len(doc.clean_text),
+            "clean_text_hash": doc.clean_text_hash,
+        },
+    }
+    await session.flush()
+    index = await classify_document(session, doc.clean_text, doc.clean_text_hash)
+    original = await resolve_claim(session, claim.id, parent_id=parent.id)
+    diagnostic = {}
+    result = await recover_place(
+        session, claim.id, parent.id, original, geography=index, diagnostic=diagnostic
+    )
+    assert diagnostic.get("reason") == reason
+    assert claim.structured_data["publication_status"] == "held"
+    if expected:
+        assert result.hierarchy[-1].name == expected
+        assert diagnostic["confidence"] == "contextual"
+        source = claim.structured_data["location_source"]
+        assert source["support_end"] <= len(prefix)
+        assert doc.clean_text[source["start"] : source["end"]].casefold() == expected.casefold()
+    else:
+        assert result.location_id is None

@@ -362,8 +362,24 @@ class _Query:
             if c.structured_data.get("first_hand") is False
             else "UNKNOWN"
         )
+        source = c.structured_data.get("location_source") or {}
+        attribution = source.get("confidence")
+        if attribution not in ("direct", "contextual"):
+            place = c.structured_data.get("location")
+            attribution = (
+                "direct"
+                if isinstance(place, str) and place and place in c.structured_data["evidence_quote"]
+                else "unknown"
+            )
         return PublicEvidence(
             id=e.id,
+            geographic_attribution="unknown" if report else attribution,
+            geographic_confidence="unknown"
+            if report
+            else {
+                "direct": "high",
+                "contextual": "moderate",
+            }.get(attribution, "unknown"),
             stance=e.stance.value,
             source_type="user_report" if report else s.source_type.value,
             provenance_class=provenance,

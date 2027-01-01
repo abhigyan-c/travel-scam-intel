@@ -200,3 +200,34 @@ Final automated validation: 654 Linux tests passed (8 opt-in live-provider tests
 lint and Alembic schema check passed. Migration 0017's empty-state downgrade/upgrade
 cycle was checked before the live records were created. Review the partial live outcome
 before treating extraction coverage as production-ready.
+
+### Geography and finding history
+
+Before extraction, the worker matches catalogue names and aliases against up to
+64,000 characters of normalized document text and 256 mentions. It records heading
+offsets, source positions and diagnostic codes in the job document summary.
+The requested location only constrains the hierarchy of acceptable matches.
+A place in a heading can support a nearby, unique quote about the same mechanism
+when the intervening text does not introduce conflicting geography. Ambiguous
+places, stale text hashes and unclear relationships remain unresolved. Moderation
+holds remain in force. Inspect job documents' `geography` and
+`geographic_decisions` for per-source and per-claim outcomes.
+
+Public evidence indicates direct (high), contextual (moderate) or unknown
+geographic support. These qualitative levels concern place attribution only.
+They do not change the evidence score or measure incident likelihood.
+
+Migration 0025 snapshots public pattern membership at the start of each new run.
+Each report item includes `run_contribution`.
+
+- `new` means the pattern was absent at the start and has a supporting source
+  observation in this run.
+- `refreshed` means an existing pattern has a supporting source rechecked in
+  this run. That can be the same source as before.
+- `retained` means an existing finding was carried forward without a new
+  eligible source observation. Its previous source check can still be fresh.
+- `unknown` covers legacy runs without a baseline or insufficient history.
+
+A source website returning HTTP 429 contributes to `source_failures`.
+Search or model provider throttling contributes to `provider_unavailable`.
+Provider quota exhaustion contributes to `resource_limit`.

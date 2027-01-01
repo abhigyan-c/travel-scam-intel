@@ -44,6 +44,7 @@ class ReportPattern(Contract):
     location_path: list[LocationRef]
     scope: Literal["exact", "ancestor", "descendant", "other"]
     metrics: PublicMetrics
+    run_contribution: Literal["new", "refreshed", "retained", "unknown"] = "unknown"
     source_checked_at: datetime | None
     freshness: Freshness
 

@@ -40,3 +40,18 @@ async def test_denied_comparator_budget_is_not_reported_as_provider_unavailabili
     value = await apply_and_score_claim(session, uuid4(), embedder=None, client=None)
     assert value["error"] == "resource_limit"
     assert resolution.error == "semantic_provider_failed"
+
+
+def test_source_and_provider_throttling_are_distinct():
+    error = {"stage": "ingestion", "code": "rate_limited", "http_status": 429}
+    assert reasons({"errors": [error]}) == ["source_failures"]
+    for provider in ("llm", "search"):
+        diagnostics = {provider: [{"error": "rate_limited"}]}
+        assert reasons({"diagnostics": diagnostics}) == ["provider_unavailable"]
+        assert reasons({"diagnostics": diagnostics, "errors": [error]}) == [
+            "provider_unavailable",
+            "source_failures",
+        ]
+    assert reasons({"diagnostics": {"llm": [{"error": "provider_budget_exhausted"}]}}) == [
+        "resource_limit"
+    ]

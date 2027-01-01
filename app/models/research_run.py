@@ -31,6 +31,7 @@ class ResearchRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_result_update_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    baseline_pattern_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     pattern_ids: Mapped[list] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )

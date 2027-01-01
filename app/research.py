@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app.acquisition import AcquisitionPolicy, CandidateFetcher
 from app.core.config import Settings
 from app.db.catalogue import resolve_claim, resolve_location
+from app.db.document_geography import classify_document
 from app.db.documents import get_document
 from app.db.extraction import extract_document
 from app.db.ingestion import ingest_url
@@ -393,6 +394,13 @@ async def research_location(
                 limited = True
                 break
         eligible += 1
+        geography = await classify_document(session, document.clean_text, document.clean_text_hash)
+        row["geography"] = {
+            "version": geography["version"],
+            "codes": geography["codes"],
+            "anchors": geography["anchors"],
+            "mention_count": len(geography["mentions"]),
+        }
         cached = document.document_metadata.get("relevance")
         decision = None
         prior = None
@@ -490,16 +498,26 @@ async def research_location(
         if not extraction.complete:
             errors.append({"stage": "extraction", "url": candidate.url, "code": "incomplete"})
         resolutions = []
+        row["geographic_decisions"] = dict(item.get("summary", {}).get("geographic_decisions", {}))
         for identity in extraction.claim_ids:
             outcome = item.get("applied", {}).get(str(identity))
             if outcome is None:
 
-                async def resolve_web_claim(identity=identity):
+                async def resolve_web_claim(identity=identity, geography=geography, row=row):
                     previous_location = (await session.get(Claim, identity)).location_id
                     result = await resolve_claim(
                         session, identity, parent_id=target_id, create_provisional=True
                     )
-                    result = await recover_place(session, identity, target_id, result)
+                    diagnostic = {}
+                    result = await recover_place(
+                        session,
+                        identity,
+                        target_id,
+                        result,
+                        geography=geography,
+                        diagnostic=diagnostic,
+                    )
+                    row["geographic_decisions"][str(identity)] = diagnostic
                     if progress and result and result.location_id and not previous_location:
                         progress.new_locations.add(str(identity))
                     return result

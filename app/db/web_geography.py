@@ -5,6 +5,7 @@ import re
 
 from sqlalchemy import select
 
+from app.db.document_geography import attribute
 from app.db.resolution import resolve_location
 from app.models import Claim, ClaimExtraction, Document, Evidence
 from app.models.document import DocumentStatus
@@ -127,9 +128,20 @@ def document_scope(text, quote, start):
     return "document_scope", declaration.group("place"), declaration.start("place")
 
 
-async def recover_place(session, identity, parent_id, original):
-    if original is None or original.reason != "missing_location" or not parent_id:
+async def recover_place(session, identity, parent_id, original, *, geography=None, diagnostic=None):
+    def reject(reason):
+        if diagnostic is not None:
+            diagnostic.update(outcome="unresolved", reason=reason)
         return original
+
+    if original is None or not parent_id:
+        return reject("missing_target_or_claim")
+    if original.location_id:
+        if diagnostic is not None:
+            diagnostic.update(outcome="resolved", method=original.method, confidence="direct")
+        return original
+    if original.reason != "missing_location":
+        return reject(original.reason or original.status)
     claim = await session.scalar(
         select(Claim)
         .where(Claim.id == identity)
@@ -139,7 +151,7 @@ async def recover_place(session, identity, parent_id, original):
     data = claim.structured_data
     quote = data.get("evidence_quote")
     if not isinstance(quote, str) or data.get("location") or data.get("unresolved_location"):
-        return original
+        return reject("invalid_or_explicit_location")
     lineage = data.get("extraction", {})
     start, end = lineage.get("quote_start"), lineage.get("quote_end")
     document = await session.get(Document, claim.document_id)
@@ -154,17 +166,39 @@ async def recover_place(session, identity, parent_id, original):
         or lineage.get("clean_text_hash") != document.clean_text_hash
         or document.clean_text_hash != hashlib.sha256(document.clean_text.encode()).hexdigest()
     ):
-        return original
+        return reject("invalid_quote_lineage")
     source = source_place(document.clean_text, quote, start) or document_scope(
         document.clean_text, quote, start
     )
-    if source is None:
-        return original
-    method, text, offset = source
-    result = await resolve_location(session, text, create_provisional=False, allow_qualified=False)
-    if result.status != "resolved" or parent_id not in {node.id for node in result.hierarchy}:
-        return original
     context = {}
+    anchor = None
+    if source is None:
+        if not geography:
+            return reject("no_source_anchor")
+        if geography.get("text_hash") != document.clean_text_hash:
+            return reject("stale_document_scope")
+        anchor, reason = attribute(geography, document.clean_text, quote, start)
+        if not anchor:
+            return reject(reason)
+        method, offset = anchor["method"], anchor["start"]
+        text = document.clean_text[offset : anchor["end"]]
+        context = {
+            k: anchor[k]
+            for k in ("support_start", "support_end", "corroborating_start", "corroborating_end")
+            if k in anchor
+        }
+    else:
+        method, text, offset = source
+    result = await resolve_location(session, text, create_provisional=False, allow_qualified=False)
+    if result.status != "resolved":
+        return reject(result.reason or result.status)
+    if anchor and str(result.location_id) != anchor["id"]:
+        return reject("catalogue_changed")
+    if parent_id not in {node.id for node in result.hierarchy}:
+        return reject("outside_requested_hierarchy")
+    confidence = "direct" if method in {"quote_prefix", "quote_mention"} else "contextual"
+    if diagnostic is not None:
+        diagnostic.update(outcome="resolved", method=method, confidence=confidence)
     if method == "document_scope":
         declaration = _DECLARATION.search(document.clean_text)
         context = {"support_start": declaration.start(), "support_end": declaration.end()}
@@ -175,6 +209,7 @@ async def recover_place(session, identity, parent_id, original):
         "location_source": {
             **context,
             "method": method,
+            "confidence": confidence,
             "start": offset,
             "end": offset + len(text),
         },

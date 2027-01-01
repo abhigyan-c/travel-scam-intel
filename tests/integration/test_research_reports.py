@@ -334,6 +334,7 @@ async def test_failed_refresh_does_not_rejuvenate_retained_report(environment):
         old_id = state.current_run_id
         state.fresh_until = datetime.now(UTC) - timedelta(seconds=1)
     old = await service.get(old_id)
+    assert old["items"][0]["run_contribution"] == "new"
     ctx["fetcher"].fetch.side_effect = FetchError("http_status", status=503)
     latest = await service.request(ctx, location)
     async with ctx["sessions"]() as session:
@@ -342,6 +343,7 @@ async def test_failed_refresh_does_not_rejuvenate_retained_report(environment):
     await run_location_job(ctx, str(job))
     read = await service.get(UUID(latest["run_id"]))
     assert read["latest_run"]["status"] in {"failed", "partial"}
+    assert read["items"][0]["run_contribution"] == "retained"
     assert (
         read["items"]
         and read["retained_report"]["fresh_until"] == old["retained_report"]["fresh_until"]
@@ -377,6 +379,7 @@ async def test_withdrawn_latest_source_cannot_rejuvenate_older_evidence(environm
     await run_location_job(ctx, str(job))
     identity = UUID(latest["run_id"])
     assert (await service.get(identity))["retained_report"]["freshness"] == "fresh"
+    assert (await service.get(identity))["items"][0]["run_contribution"] == "refreshed"
     async with ctx["sessions"]() as session, session.begin():
         claim = await session.scalar(
             select(Claim).join(Document).join(Source).where(Source.canonical_url == url)
@@ -386,6 +389,7 @@ async def test_withdrawn_latest_source_cannot_rejuvenate_older_evidence(environm
     assert remaining["total"] == 1
     assert remaining["retained_report"]["freshness"] == "stale"
     assert remaining["items"][0]["freshness"] == "stale"
+    assert remaining["items"][0]["run_contribution"] == "retained"
 
 
 async def test_migration_adopts_legacy_without_fabricating_timestamps(environment):
@@ -403,13 +407,21 @@ async def test_migration_adopts_legacy_without_fabricating_timestamps(environmen
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
 
+    baseline_spec = importlib.util.spec_from_file_location(
+        "baseline_migration", "migrations/versions/0025_research_baseline.py"
+    )
+    baseline = importlib.util.module_from_spec(baseline_spec)
+    baseline_spec.loader.exec_module(baseline)
+
     def downgrade(connection):
         with Operations.context(MigrationContext.configure(connection)):
+            baseline.downgrade()
             module.downgrade()
 
     def upgrade(connection):
         with Operations.context(MigrationContext.configure(connection)):
             module.upgrade()
+            baseline.upgrade()
 
     engine = ctx["sessions"].kw["bind"]
     async with engine.begin() as connection:
@@ -430,6 +442,7 @@ async def test_migration_adopts_legacy_without_fabricating_timestamps(environmen
         run = await session.get(ResearchRun, state.current_run_id)
         assert run.status == "partial" and run.coverage == "partial"
         assert run.created_at is run.finished_at is run.last_completed_at is None
+        assert run.baseline_pattern_ids is None
         assert run.observations == {} and run.stop_reasons == []
         assert state.progress["continuation"]["used"]["llm_calls"] == 9
 

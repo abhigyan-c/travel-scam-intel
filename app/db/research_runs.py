@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.db.hypothesis_resolution import _scope
 from app.db.resolution import get_location_path
+from app.integrations.fetch import FETCH_ERROR_CODES
 from app.models import Claim, Evidence, Hypothesis, ResearchRun
 from app.services.public_evidence import current_hypothesis, eligible, join_evidence
 
@@ -68,6 +69,7 @@ async def new_run(session, state):
     run = ResearchRun(
         location_id=state.location_id,
         created_at=datetime.now(UTC),
+        baseline_pattern_ids=[str(i) for i in ids],
         pattern_ids=[str(i) for i in ids],
         coverage=prior.coverage if prior else "unknown",
         observations=dict(prior.observations) if prior else {},
@@ -117,7 +119,14 @@ async def observe(session, job, cursor, claim_id, result):
 
 
 def reasons(summary):
-    codes = {e.get("code") for e in summary.get("errors", [])}
+    errors = summary.get("errors", [])
+    codes = {e.get("code") for e in errors}
+    provider = {e.get("code") for e in errors if e.get("stage") not in {"ingestion", "acquisition"}}
+    for channel in ("search", "llm"):
+        for record in summary.get("diagnostics", {}).get(channel, []):
+            provider.add(record.get("error"))
+    if "provider_budget_exhausted" in provider:
+        codes.add("resource_limit")
     codes.update([summary.get("error_code"), summary.get("stop_reason")])
     result = []
     if codes & {"deadline", "run_time_limit"}:
@@ -129,9 +138,21 @@ def reasons(summary):
         "pipeline_headroom",
     }:
         result.append("resource_limit")
-    if codes & {"http_status", "empty", "host_deferred", "run_fetch_limit"}:
+    if codes & {"http_status", "empty", "host_deferred", "run_fetch_limit"} or any(
+        e.get("stage") in {"ingestion", "acquisition"}
+        and (e.get("code") in FETCH_ERROR_CODES or e.get("http_status") == 429)
+        for e in errors
+    ):
         result.append("source_failures")
-    if codes & {"semantic_provider_failed", "rate_limited", "provider_unavailable"}:
+    if provider & {
+        "semantic_provider_failed",
+        "rate_limited",
+        "provider_unavailable",
+        "provider_http_error",
+        "authentication",
+        "missing_api_key",
+        "provider_budget_unavailable",
+    }:
         result.append("provider_unavailable")
     if codes & {"review_required", "claim_not_public"}:
         result.append("review_pending")

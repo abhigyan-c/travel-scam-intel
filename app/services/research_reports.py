@@ -32,6 +32,15 @@ def freshness(observed, now, seconds):
     return "fresh", until
 
 
+def contribution(run, identity, checked):
+    if not run.created_at or run.baseline_pattern_ids is None:
+        return "unknown"
+    existing = str(identity) in run.baseline_pattern_ids
+    if checked and datetime.fromisoformat(checked) >= run.created_at:
+        return "refreshed" if existing else "new"
+    return "retained" if existing else "unknown"
+
+
 def stable(value):
     if isinstance(value, dict):
         return {
@@ -100,6 +109,7 @@ class ResearchReports:
                 data = card.model_dump(mode="json", exclude={"research"})
                 observation = checked.get(str(card.id))
                 data.update(
+                    run_contribution=contribution(run, card.id, observation),
                     source_checked_at=observation,
                     freshness=freshness([observation], now, self.settings.research_fresh_seconds)[
                         0

@@ -34,6 +34,8 @@ class Settings(BaseSettings):
         default="travel-local-password", validation_alias="S3_SECRET_KEY"
     )
     readiness_timeout_seconds: float = Field(default=3, gt=0, le=30)
+    advisory_feed: bool = False
+    news_feed: bool = False
     serper_api_key: SecretStr = Field(default="", validation_alias="SERPER_API_KEY")
     sarvam_api_key: SecretStr = Field(default="", validation_alias="SARVAM_API_KEY")
     admin_api_token: SecretStr = Field(default="", validation_alias="ADMIN_API_TOKEN")

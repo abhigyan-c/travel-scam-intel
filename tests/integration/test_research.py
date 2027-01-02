@@ -364,3 +364,36 @@ async def test_throttle_expires_and_older_denials_do_not_extend_streak(session):
     assert not await cooling_hosts(session, {host})
     assert not await record(session, host, "denied")
     assert await record(session, host, "empty")
+
+
+async def test_advisory_feed_consumes_a_slot_and_fetches_the_article(
+    session, boundaries, monkeypatch
+):
+    from app.integrations import public_feeds
+    from app.research_progress import Cursor, Progress
+
+    deps, _ = boundaries
+    delegate = deps["provider"]
+    delegate.search.return_value = SearchResponse(usage=SearchUsage())
+    deps["provider"] = public_feeds.PublicFeeds(
+        delegate, "Thailand", "Bangkok", advisory=True, news=False
+    )
+    base = "https://www.gov.uk/foreign-travel-advice/thailand"
+    raw = (
+        f'<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Thailand travel advice</title>'
+        f'<link href="{base}"/></entry></feed>'
+    ).encode()
+    monkeypatch.setattr(public_feeds, "_read", lambda path: raw)
+    cursor = Cursor(caps=dict(queries=6, documents=2, fetches=2, llm_calls=6), seconds_cap=30)
+    result = await research_location(
+        session,
+        "Bangkok, Thailand",
+        **deps,
+        limits=ResearchLimits(queries=6),
+        progress=Progress(cursor, AsyncMock()),
+        checkpoint=AsyncMock(),
+    )
+    assert delegate.search.await_count == 5
+    assert cursor.used["queries"] == 6 and cursor.used["fetches"] == 1
+    deps["fetcher"].fetch.assert_awaited_once_with(base + "/safety-and-security")
+    assert result.claim_ids

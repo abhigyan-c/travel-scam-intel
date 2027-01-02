@@ -267,3 +267,29 @@ A document marked `historical_at` came from a previously acquired, hash-checked
 normalized version at the same source URL. Reuse still counts against the
 document allowance and leaves the run incomplete. It cannot establish a fresh
 source check. Compare new and refreshed patterns separately from retained ones.
+
+
+## Public travel advisories and news
+
+The production Compose configuration enables `APP_ADVISORY_FEED` and leaves
+`APP_NEWS_FEED` off. Both default to off outside that configuration. Change
+these switches before starting a new research run. A resumed run retains its
+original plan. A disabled feed slot returns an error without a paid retry.
+
+For on-demand research with a country root and at least five planned queries,
+the advisory adapter uses slot three for a GOV.UK Atom lookup. The optional
+news adapter uses slot five. Each replaces one search. A matching link must
+still pass normal URL checks, acquisition, processing and evidence review.
+Headlines and summaries alone cannot support a finding. Country advice must
+not be presented as a city-specific incident. Scheduled work keeps its existing
+provider and accounting.
+
+The advisory feed requires an exact match to the country path. Some countries
+use a different slug or lack a feed. In those cases the slot can fail and
+coverage remains partial. News links require both destination and risk context.
+An empty news response does not establish absence of incidents.
+
+To check results, inspect the continuation query keys `govuk:advisory` and
+`govuk:news`, source URLs, and cumulative reservations. Compare eligible
+documents and published contributions before enabling another feed. Reddit
+and YouTube API integrations remain inactive pending authorized access.

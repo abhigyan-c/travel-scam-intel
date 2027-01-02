@@ -26,6 +26,7 @@ from app.discovery import (
     generate_queries,
 )
 from app.integrations.fetch import FETCH_ERROR_CODES, Fetcher, FetchError
+from app.integrations.public_feeds import PublicFeeds
 from app.integrations.sarvam import MODEL, Completion
 from app.integrations.serper import Serper
 from app.integrations.storage import create_storage_client
@@ -258,6 +259,8 @@ async def research_location(
             hint=progress.topic_hint,
             avoid_reddit=bool(await cooling_hosts(session, {"reddit.com"})),
         )
+        if not progress.cursor.plan and not topic and isinstance(provider, PublicFeeds):
+            plan = provider.plan(plan)
         progress.reconcile(
             {"location_id": str(target_id), "location": location, "topic": topic},
             plan,

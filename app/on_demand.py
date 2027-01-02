@@ -19,6 +19,7 @@ from app.db.jobs import create_job, dispatch_pending
 from app.db.research_runs import finish_run, fresh_run, new_run, observe
 from app.db.resolution import _descendants, get_location_path
 from app.discovery import generate_queries
+from app.integrations.public_feeds import PublicFeeds
 from app.models import (
     Claim,
     Evidence,
@@ -29,6 +30,7 @@ from app.models import (
     UserReport,
 )
 from app.models.hypothesis import HypothesisStatus
+from app.models.location import LocationType
 from app.models.research_job import JobKind, JobStatus
 from app.research import ResearchLeaseLost, ResearchLimits, research_location
 from app.research_progress import BASE_JOBS, MAX_JOBS, Cursor, Progress
@@ -572,12 +574,25 @@ async def run_location_job(ctx, job_id: str):
                     progress.topic_hint, progress.supporting_hosts = await priorities(
                         session, path[-1].id
                     )
+                provider = ctx["provider"]
+                if (
+                    "scheduler_limits" not in payload
+                    and path[0].type == LocationType.COUNTRY
+                    and progress.cursor.caps["queries"] >= 5
+                ):
+                    provider = PublicFeeds(
+                        provider,
+                        path[0].name,
+                        path[-1].name,
+                        advisory=settings.advisory_feed,
+                        news=settings.news_feed,
+                    )
                 # Name is only a search label; target identity remains the caller's resolved UUID.
                 result = await research_location(
                     session,
                     search_label(path),
                     target_location_id=path[-1].id,
-                    provider=ctx["provider"],
+                    provider=provider,
                     fetcher=ctx["fetcher"],
                     llm=ctx["llm"],
                     storage=ctx["storage"],

@@ -48,3 +48,18 @@ class Source(Base):
     source_metadata: Mapped[dict] = mapped_column(
         "metadata", JSONB, default=dict, server_default=text("'{}'::jsonb")
     )
+
+
+class AcquisitionHost(Base):
+    __tablename__ = "acquisition_hosts"
+
+    host: Mapped[str] = mapped_column(Text, primary_key=True)
+    ready: Mapped[int]
+    denied: Mapped[int]
+    empty: Mapped[int]
+    rate_limited: Mapped[int]
+    failed: Mapped[int]
+    streak: Mapped[int]
+    last_attempt: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    last_ready: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    retry_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

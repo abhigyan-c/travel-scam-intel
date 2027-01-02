@@ -237,3 +237,33 @@ Before public launch, complete the [release security assessment](release-0.1.0.m
 and [publishing checklist](publishing-readiness.md): patched production image,
 alerts, recovery evidence, publicly served policies, verified publisher/domain,
 real host UI acceptance and demo, platform review and explicit publication.
+
+## Investigating inaccessible sources
+
+Apply migration `0026` before starting the new workers. Host history starts empty.
+Use the following read-only query to review recent outcomes across destinations.
+
+```sql
+SELECT host, ready, denied, empty, rate_limited, failed, last_ready, retry_after
+FROM acquisition_hosts
+ORDER BY last_attempt DESC
+LIMIT 30;
+```
+
+Counts are cumulative. A ready page passed document processing and may still
+be irrelevant. These counters do not measure source credibility. Two denials
+or empty responses close together trigger a six-hour cooldown. HTTP 429
+triggers a one-hour cooldown. Hosts become eligible again automatically.
+A successful ready page clears the streak.
+
+For a specific job inspect `result.diagnostics.acquisition.outcomes` in
+`research_jobs`. Deferred URLs consume no network reservation. Failed requests
+still count. Compare the final cumulative run reservations across runs without
+summing continuation snapshots. The discovery plan can replace a redundant
+taxi query and a temporarily inaccessible Reddit query within existing slots.
+Snippets contribute ranking hints only.
+
+A document marked `historical_at` came from a previously acquired, hash-checked
+normalized version at the same source URL. Reuse still counts against the
+document allowance and leaves the run incomplete. It cannot establish a fresh
+source check. Compare new and refreshed patterns separately from retained ones.

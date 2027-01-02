@@ -11,6 +11,7 @@ from app.acquisition import AcquisitionPolicy, dedup_key, diversify, host_key
 from app.db.corroboration import matches
 from app.discovery import SearchResponse, SearchResult, SearchUsage, search_order, usable_url
 from app.integrations.fetch import FetchError
+from app.research_priority import evidence_priority
 
 
 def versions():
@@ -94,6 +95,7 @@ class Progress:
         self.new_locations = set()
         self.resolved = set()
         self.published = set()
+        self.location = ""
         self.topic_hint = None
         self.supporting_hosts = set()
 
@@ -150,10 +152,15 @@ class Progress:
                 continue
             key = candidate_key(result.url)
             data = result.model_dump(mode="json", exclude={"snippet"})
+            # Retain only a small ranking signal, never raw snippet text.
+            hint = min(
+                evidence_priority(self.location, result.snippet[:500]),
+                evidence_priority(self.location, (result.title or "")[:500]),
+            )
             if data.get("title"):
                 data["title"] = data["title"][:500]
             if key not in self.cursor.candidates and len(self.cursor.candidates) < 100:
-                self.cursor.candidates[key] = {"source": data, "attempts": 0}
+                self.cursor.candidates[key] = {"source": data, "attempts": 0, "hint": hint}
             elif key in self.cursor.candidates:
                 prior = self.cursor.candidates[key]
                 if (
@@ -162,6 +169,7 @@ class Progress:
                     and rank(data) < rank(prior["source"])
                 ):
                     prior["source"] = data
+                    prior["hint"] = hint
             elif key not in self.cursor.candidates:
                 self.cursor.truncated = True
 
@@ -193,6 +201,7 @@ class Progress:
                     key=lambda r: (
                         priority(r) if fresh else 0,
                         fresh and host_key(r.url) in visited,
+                        self.cursor.candidates[candidate_key(r.url)].get("hint", 2) if fresh else 2,
                         *search_order(
                             location,
                             r,
